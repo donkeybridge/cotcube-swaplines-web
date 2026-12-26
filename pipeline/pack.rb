@@ -37,7 +37,9 @@ rolls.each_with_index { |r, k| r[3] ||= k.zero? ? rolls.find { |x| x[3] }&.dig(3
 
 bars = rows.map { |r| [r["date"], *%w[open high low close].map { |c| r[c].to_f.round(dec) }] }
 c = contracts[sym] || { "small" => [], "margin_pct" => nil }
-meta = { sym: sym, name: symbols[sym][13].to_s.split.map(&:capitalize).join(" "), cat: CAT_DE[use[sym]["type"]],
+# name from symbols.csv; contracts.json fills gaps (E6 has no name there)
+name = symbols[sym][13].to_s.strip.empty? ? c["name"].to_s : symbols[sym][13].to_s.split.map(&:capitalize).join(" ")
+meta = { sym: sym, name: name, cat: CAT_DE[use[sym]["type"]],
          tick: tick, dec: dec, tick_value: tick_value, multiplier: sig.(tick_value / tick, 10),
          small: c["small"], margin_pct: c["margin_pct"], verdict: use[sym]["verdict"], from: bars.first[0], to: bars.last[0] }
 File.write("#{dest}/market_#{sym}.json", JSON.generate(meta.merge(bars: bars, rolls: rolls)))

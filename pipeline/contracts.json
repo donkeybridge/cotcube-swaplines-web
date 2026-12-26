@@ -3,7 +3,7 @@
   "A6": { "small": [["M6A (Micro)", 0.1]], "margin_pct": 4 },
   "B6": { "small": [["M6B (Micro)", 0.1]], "margin_pct": 4 },
   "D6": { "small": [["MCD (Micro)", 0.1]], "margin_pct": 3 },
-  "E6": { "small": [["E7 (E-mini)", 0.5], ["M6E (Micro)", 0.1]], "margin_pct": 3 },
+  "E6": { "name": "Euro FX", "small": [["E7 (E-mini)", 0.5], ["M6E (Micro)", 0.1]], "margin_pct": 3 },
   "J6": { "small": [["J7 (E-mini)", 0.5]], "margin_pct": 4 },
   "M6": { "small": [], "margin_pct": 5 },
   "N6": { "small": [], "margin_pct": 4 },
