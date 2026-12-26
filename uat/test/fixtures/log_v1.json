@@ -1,0 +1,189 @@
+{
+ "version": 1,
+ "expect": {
+  "cash": 11000,
+  "equity": 10900
+ },
+ "events": [
+  {
+   "v": 1,
+   "seq": 0,
+   "ts": "2026-12-28T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "session.start",
+   "data": {
+    "capital": 10000,
+    "market": "GC",
+    "asOf": {
+     "i": 2500,
+     "d": "2010-11-15"
+    },
+    "multiplier": 100,
+    "tick": 0.1,
+    "ruleset": 1,
+    "data": "v1"
+   },
+   "prev": null,
+   "hash": "1e376a39d90f5a500375697944d96691c182cf1d45555e87cf1b437a5e177fd5"
+  },
+  {
+   "v": 1,
+   "seq": 1,
+   "ts": "2026-12-28T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "order.place",
+   "data": {
+    "id": "a",
+    "side": "buy",
+    "type": "market",
+    "qty": 1,
+    "price": null,
+    "validity": {
+     "until": 0
+    }
+   },
+   "prev": "1e376a39d90f5a500375697944d96691c182cf1d45555e87cf1b437a5e177fd5",
+   "hash": "0380d9285c4e1c40798244fc728d7950f9603b454ae246192467a6bec1e7e31b"
+  },
+  {
+   "v": 1,
+   "seq": 2,
+   "ts": "2026-12-29T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "fill",
+   "data": {
+    "orderId": "a",
+    "side": "buy",
+    "qty": 1,
+    "price": 100
+   },
+   "prev": "0380d9285c4e1c40798244fc728d7950f9603b454ae246192467a6bec1e7e31b",
+   "hash": "22c75f39b31dbd29bf124367a0190b66954439bf21def0740269edd68bff396b"
+  },
+  {
+   "v": 1,
+   "seq": 3,
+   "ts": "2026-12-29T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "day.settle",
+   "data": {
+    "i": 2501,
+    "bar": {
+     "o": 100,
+     "h": 106,
+     "l": 99,
+     "c": 105,
+     "f": 1
+    }
+   },
+   "prev": "22c75f39b31dbd29bf124367a0190b66954439bf21def0740269edd68bff396b",
+   "hash": "b27218cb71db5807ee1a3438fcc110a42da7bb8ac363417419f555e315d85d2b"
+  },
+  {
+   "v": 1,
+   "seq": 4,
+   "ts": "2026-12-30T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "order.place",
+   "data": {
+    "id": "b",
+    "side": "sell",
+    "type": "limit",
+    "qty": 1,
+    "price": 110,
+    "validity": {
+     "until": null
+    }
+   },
+   "prev": "b27218cb71db5807ee1a3438fcc110a42da7bb8ac363417419f555e315d85d2b",
+   "hash": "d312ece497c0a6c9d9f5a91bfde39893580a12a0f1cc5fbfc3c15c4d6cb1f893"
+  },
+  {
+   "v": 1,
+   "seq": 5,
+   "ts": "2026-12-30T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "fill",
+   "data": {
+    "orderId": "b",
+    "side": "sell",
+    "qty": 1,
+    "price": 110
+   },
+   "prev": "d312ece497c0a6c9d9f5a91bfde39893580a12a0f1cc5fbfc3c15c4d6cb1f893",
+   "hash": "ffdb8dbac5036859130a580538d6d27dd52b76285859cf09fa4865689f319587"
+  },
+  {
+   "v": 1,
+   "seq": 6,
+   "ts": "2026-12-30T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "day.settle",
+   "data": {
+    "i": 2502,
+    "bar": {
+     "o": 105,
+     "h": 111,
+     "l": 104,
+     "c": 108,
+     "f": 1
+    }
+   },
+   "prev": "ffdb8dbac5036859130a580538d6d27dd52b76285859cf09fa4865689f319587",
+   "hash": "460a111363b538a36a27b02c555a4272de0b4f0757637e4975bd7fdc415acbd2"
+  },
+  {
+   "v": 1,
+   "seq": 7,
+   "ts": "2026-12-31T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "order.place",
+   "data": {
+    "id": "c",
+    "side": "buy",
+    "type": "market",
+    "qty": 0.5,
+    "price": null,
+    "validity": {
+     "until": 3
+    }
+   },
+   "prev": "460a111363b538a36a27b02c555a4272de0b4f0757637e4975bd7fdc415acbd2",
+   "hash": "4fc9c72d3d7d13c3702dacc8388ab9bdd9bfac74d1bec1f207330ec332cfb7ba"
+  },
+  {
+   "v": 1,
+   "seq": 8,
+   "ts": "2026-12-31T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "fill",
+   "data": {
+    "orderId": "c",
+    "side": "buy",
+    "qty": 0.5,
+    "price": 108
+   },
+   "prev": "4fc9c72d3d7d13c3702dacc8388ab9bdd9bfac74d1bec1f207330ec332cfb7ba",
+   "hash": "db70154bef1c0a80959ce4c4b94c17f26ec69fd732ca81468122c1189d0b79f6"
+  },
+  {
+   "v": 1,
+   "seq": 9,
+   "ts": "2026-12-31T21:00:00.000Z",
+   "session": "v1demo",
+   "type": "day.settle",
+   "data": {
+    "i": 2503,
+    "bar": {
+     "o": 108,
+     "h": 109,
+     "l": 105,
+     "c": 106,
+     "f": 1
+    }
+   },
+   "prev": "db70154bef1c0a80959ce4c4b94c17f26ec69fd732ca81468122c1189d0b79f6",
+   "hash": "3e4fbae59b27bcda7da730775c6f1bb6275f679f9057c984ff149356d168eece"
+  }
+ ]
+}
