@@ -40,6 +40,7 @@ Wie bei der Swapline-Suite (`spec/adapters`) laufen dieselben Tests gegen versch
 | `05_cache` | LRU mit Obergrenze, Verdrängung, Neuladen, Treffer ohne Laden, gleichzeitige Anfragen, Fehler nicht cachen (Referenzmodell + core) |
 | `06_settings` | localStorage-Einstellungen: Standardwerte ohne/bei kaputtem/gesperrtem Speicher, Teil-/Fehltypen, Speichern wirft nie (Referenzmodell + core) |
 | `07_full` | alle veröffentlichten Dateien vollständig dekodierbar; mit core identisch zu legacy |
+| `08_data` | Phase 1: Kontrakt-Tabelle vollständig; Anpassungsfaktor pro Rollabschnitt (angepasst / Faktor = echter Kontraktkurs ±1 Tick, Stichproben aus bardata), Faktor konstant je Abschnitt; Multiplikator = Tickwert / Tick; mit FULL=1 jede v2-Datei je Toleranz = alte Datei |
 
 ## Daten
 
