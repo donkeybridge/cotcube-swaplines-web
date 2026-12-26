@@ -315,23 +315,53 @@ function togglePin(key) {
 
 // ---- pointer, keyboard ------------------------------------------------------------------------------------
 let drag = null;
-cv.addEventListener('wheel', ev => {
-  ev.preventDefault();
-  const S = scales(), r = cv.getBoundingClientRect(), c = S.inv(ev.clientX - r.left);
-  const k = Math.exp(ev.deltaY * 0.0015), span = Math.min(N, Math.max(20, (view.b - view.a) * k));
+// zoom keeping bar c at its place on screen
+function zoomAround(c, span) {
+  span = Math.min(N, Math.max(20, span));
   const f = (c - view.a) / (view.b - view.a || 1);
   zoomTo(c - f * span, c - f * span + span);
+}
+cv.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = cv.getBoundingClientRect();
+  zoomAround(scales().inv(ev.clientX - r.left), (view.b - view.a) * Math.exp(ev.deltaY * 0.0015));
 }, { passive: false });
-cv.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, x0: ev.clientX, y0: ev.clientY, a: view.a, b: view.b }; cv.classList.add('drag'); cv.setPointerCapture(ev.pointerId); });
-cv.addEventListener('pointerup', ev => {
-  const click = drag && Math.hypot(ev.clientX - drag.x0, ev.clientY - drag.y0) < 4;
-  drag = null; cv.classList.remove('drag');
-  if (click && pinMode) { const r = cv.getBoundingClientRect(), key = nearestLine(ev.clientX - r.left, ev.clientY - r.top); if (key !== null) togglePin(key); }
+// pointers: one finger / mouse pans horizontally (vertical swipes scroll the page, touch-action: pan-y),
+// two fingers pinch-zoom around their midpoint
+const pointers = new Map();
+let pinch = null;
+const startDrag = p => { drag = { x: p.x, x0: p.x, y0: p.y, a: view.a, b: view.b }; cv.classList.add('drag'); };
+cv.addEventListener('pointerdown', ev => {
+  pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, touch: ev.pointerType === 'touch' });
+  cv.setPointerCapture(ev.pointerId);
+  if (pointers.size === 2) {
+    const [p, q] = [...pointers.values()], r = cv.getBoundingClientRect();
+    pinch = { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, span: view.b - view.a, c: scales().inv((p.x + q.x) / 2 - r.left) };
+    drag = null; tip.hidden = true;
+    return;
+  }
+  startDrag(pointers.get(ev.pointerId));
 });
+function endPointer(ev) {
+  const p = pointers.get(ev.pointerId);
+  const click = ev.type === 'pointerup' && drag && !pinch && pointers.size === 1 && Math.hypot(ev.clientX - drag.x0, ev.clientY - drag.y0) < (p?.touch ? 10 : 4);
+  pointers.delete(ev.pointerId);
+  if (pinch && pointers.size < 2) { pinch = null; if (pointers.size === 1) startDrag([...pointers.values()][0]); }
+  if (!pointers.size) { drag = null; cv.classList.remove('drag'); }
+  if (click && pinMode) { const r = cv.getBoundingClientRect(), key = nearestLine(ev.clientX - r.left, ev.clientY - r.top); if (key !== null) togglePin(key); }
+}
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', endPointer);
 cv.addEventListener('dblclick', () => zoomTo(0, N - 1));
 cv.addEventListener('pointermove', ev => {
   if (!N) return;
   const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, { ...pointers.get(ev.pointerId), x: ev.clientX, y: ev.clientY });
+  if (pinch && pointers.size === 2) {
+    const [p, q] = [...pointers.values()];
+    zoomAround(pinch.c, pinch.span * pinch.d / (Math.hypot(p.x - q.x, p.y - q.y) || 1));
+    return;
+  }
   if (drag) { const per = (drag.b - drag.a + 1) / (W - M.l - M.r), d = (ev.clientX - drag.x) * per; zoomTo(drag.a - d, drag.b - d); return; }
   const S = scales(), i = Math.max(0, Math.min(N - 1, Math.round(S.inv(px))));
   mouse = { i }; hover = nearestLine(px, py); draw();
@@ -348,6 +378,13 @@ cv.addEventListener('pointermove', ev => {
   tip.style.top = Math.max(4, Math.min(py + 14, H - tip.offsetHeight - 8)) + 'px';
 });
 cv.addEventListener('pointerleave', () => { mouse = null; hover = null; tip.hidden = true; draw(); });
+// zoom buttons (phones): around the as-of day when it is in view, else around the middle
+const zoomBtn = k => {
+  const c = asOf !== null && asOf >= view.a && asOf <= view.b ? asOf : (view.a + view.b) / 2;
+  zoomAround(c, (view.b - view.a) * k);
+};
+$('zoom-in').addEventListener('click', () => zoomBtn(1 / 1.6));
+$('zoom-out').addEventListener('click', () => zoomBtn(1.6));
 document.addEventListener('keydown', ev => {
   if (ev.target.closest('input, textarea, select')) return;
   if (ev.key === 'ArrowLeft') { stepAsOf(-1); ev.preventDefault(); }

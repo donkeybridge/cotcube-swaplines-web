@@ -42,7 +42,11 @@
   select { font: 500 13px var(--sans); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--grid);
            background: var(--surface); color: var(--ink); }
   .sw { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
-  .chart { position: relative; background: var(--surface); border: 1px solid var(--grid); border-radius: 6px; overflow: hidden; touch-action: none; }
+  .chart { position: relative; background: var(--surface); border: 1px solid var(--grid); border-radius: 6px; overflow: hidden; touch-action: pan-y; }
+  .zoombtns { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+  .zoombtns button { width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink-2);
+                     font: 500 17px/1 var(--sans); cursor: pointer; opacity: .85; }
+  .zoombtns button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   canvas { display: block; width: 100%; height: clamp(340px, 58vw, 620px); cursor: grab; }
   canvas.drag { cursor: grabbing; }
   .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--grid); border-radius: 6px;
@@ -216,6 +220,7 @@
   <div class="chart" id="chart">
     <canvas id="cv" role="img" aria-label="Zoombarer Kerzenchart mit Swaplines"></canvas>
     <div class="tip" id="tip" hidden></div>
+    <div class="zoombtns"><button id="zoom-out" aria-label="Herauszoomen">−</button><button id="zoom-in" aria-label="Hineinzoomen">+</button></div>
   </div>
   <div class="status"><div id="range"></div><div id="count"></div></div>
   </div>
