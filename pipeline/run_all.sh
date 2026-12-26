@@ -3,8 +3,8 @@
 # Excluded (user decision): GE, BJ, R6, DL (illiquid / roll flapping, dairy).
 RUBY=/usr/home/pepe/.rvm/rubies/ruby-3.2.2/bin/ruby
 REPO=/tmp/swaptest/cotcube-swaplines
-SER=/var/cotcube/swaplines/series
-OUT=/tmp/swaptest/all
+SER=${SER:-/var/cotcube/swaplines/series}
+OUT=${OUT:-/tmp/swaptest/all}
 TICKS="1 2 5 10 20 50"
 DEVS="0,0 0.5,2 1,4"
 MARKETS=$(awk -F, "NR>1 && \$1!~/^(GE|BJ|R6|DL)\$/ {print \$2\",\"\$1\",\"\$7}" $SER/../usability.csv | sort | cut -d, -f2,3 | awk '/^GC,/{print; next} {r=r $0 "\n"} END{printf "%s", r}')

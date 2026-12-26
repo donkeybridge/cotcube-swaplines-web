@@ -5,7 +5,7 @@
 #   lines_<S>_<dev>.txt      old format (base64 of gzipped JSON of all tolerances), kept until the chart reads v2
 # Usage: ruby pack.rb <SYM> <dest>
 require "csv"; require "json"; require "zlib"; require "base64"; require "fileutils"
-OUT = "/tmp/swaptest/all"; SER = "/var/cotcube/swaplines/series"; BARDATA = "/var/cotcube/bardata/daily"
+OUT = ENV.fetch("OUT", "/tmp/swaptest/all"); SER = ENV.fetch("SER", "/var/cotcube/swaplines/series"); BARDATA = "/var/cotcube/bardata/daily"
 TICK_FIX = { "SB" => 0.01, "KC" => 0.05, "CT" => 0.01, "J6" => 0.00005 }
 CAT_DE = { "currencies" => "Währungen", "energies" => "Energie", "grains" => "Getreide", "indices" => "Indizes",
            "interest" => "Zinsen", "meats" => "Fleisch", "metals" => "Metalle", "softs" => "Softs" }
@@ -37,7 +37,9 @@ rolls.each_with_index { |r, k| r[3] ||= k.zero? ? rolls.find { |x| x[3] }&.dig(3
 
 bars = rows.map { |r| [r["date"], *%w[open high low close].map { |c| r[c].to_f.round(dec) }] }
 c = contracts[sym] || { "small" => [], "margin_pct" => nil }
-meta = { sym: sym, name: symbols[sym][13].to_s.split.map(&:capitalize).join(" "), cat: CAT_DE[use[sym]["type"]],
+# name from symbols.csv; contracts.json fills gaps (E6 has no name there)
+name = symbols[sym][13].to_s.strip.empty? ? c["name"].to_s : symbols[sym][13].to_s.split.map(&:capitalize).join(" ")
+meta = { sym: sym, name: name, cat: CAT_DE[use[sym]["type"]],
          tick: tick, dec: dec, tick_value: tick_value, multiplier: sig.(tick_value / tick, 10),
          small: c["small"], margin_pct: c["margin_pct"], verdict: use[sym]["verdict"], from: bars.first[0], to: bars.last[0] }
 File.write("#{dest}/market_#{sym}.json", JSON.generate(meta.merge(bars: bars, rolls: rolls)))
