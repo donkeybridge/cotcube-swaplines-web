@@ -26,6 +26,14 @@
   .chip { font: 500 13px/1 var(--sans); padding: 7px 11px; border-radius: 999px; border: 1px solid var(--grid);
           background: var(--surface); color: var(--ink-2); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
   .chip[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .chip:disabled { opacity: .35; cursor: not-allowed; }
+  .mktrow { display: flex; gap: 6px; }
+  .mktrow select { flex: 1; min-width: 0; }
+  .chip.fav { font-size: 15px; padding: 3px 9px; }
+  .chip.fav[aria-pressed="true"] { background: var(--surface); color: #d9a400; border-color: #d9a400; }
+  .setgrid { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; margin: 8px 0; font-size: 12px; }
+  .setgrid input[type=number] { width: 5.5em; font: 12px var(--mono); padding: 3px 4px; border: 1px solid var(--grid); border-radius: 4px; background: var(--surface); color: var(--ink); }
+  .setnote { font-size: 12px; color: var(--ink-3); margin: 6px 0 0; min-height: 1em; }
   .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .ratio { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--ink-2); }
   .ratio input { width: 180px; max-width: 100%; accent-color: var(--focus); }
@@ -90,7 +98,10 @@
   <aside class="panel" aria-label="Bedienung">
     <div class="pgroup">
       <span class="plabel">Markt</span>
-      <select id="mkt" aria-label="Markt"></select>
+      <div class="mktrow">
+        <select id="mkt" aria-label="Markt"></select>
+        <button class="chip fav" id="fav" aria-pressed="false" title="Zu den Favoriten">☆</button>
+      </div>
     </div>
 
     <div class="pgroup" role="group" aria-label="Stichtag">
@@ -167,6 +178,29 @@
       </div>
     </div>
 
+    <details class="help settings">
+      <summary>Einstellungen</summary>
+      <div class="setgrid">
+        <label for="set-rand-a">Zufallsdatum: Tage davor / danach</label>
+        <span><input type="number" id="set-rand-a" min="20" step="10"> / <input type="number" id="set-rand-b" min="0" step="10"></span>
+        <label for="set-sig-a">Signal: Tage davor / danach</label>
+        <span><input type="number" id="set-sig-a" min="20" step="5"> / <input type="number" id="set-sig-b" min="0" step="5"></span>
+        <label for="set-near">Nähe (Anteil der Tagesspanne)</label>
+        <span><input type="number" id="set-near" min="0.05" max="3" step="0.05"></span>
+        <label for="set-week">Wochenkerzen ab / Monatskerzen ab (Tage im Ausschnitt)</label>
+        <span><input type="number" id="set-week" min="60" step="10"> / <input type="number" id="set-month" min="120" step="50"></span>
+        <label for="set-ret">Märkte im Speicher</label>
+        <span><input type="number" id="set-ret" min="1" max="10" step="1"></span>
+        <label for="set-prefetch">Nachbar-Toleranzen vorladen</label>
+        <span><input type="checkbox" id="set-prefetch"></span>
+      </div>
+      <div class="chips">
+        <button class="chip" id="set-save">Aktuelle Auswahl als Standard</button>
+        <button class="chip" id="set-reset">Zurücksetzen</button>
+      </div>
+      <p class="setnote" id="set-note" role="status"></p>
+    </details>
+
     <details class="help">
       <summary>Bedienung</summary>
       <p>Alle gefundenen Swaplines mit mindestens 3 getrennten Berührungspunkten (Nachbartage zählen als ein Punkt).
@@ -198,523 +232,5 @@
   </div>
 </div>
 
-<script>
-// market data is loaded per market: market_<S>.json (bars, rolls, meta), lines_<S>_<dev>.json.gz (all tolerances)
-let MK = null, bars = [], N = 0, TICK = 0.1, DEC = 2;
-const TOLS = [1, 2, 5, 10, 20, 50]; // tolerance in ticks
-const cache = {}, mcache = {};
-let curTol = 5, curDev = '0.5-2', curSym = 'GC';
-const devFile = d => d === '0' ? '0-0' : d;
-const num = (v, d = DEC) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
-const DEV_TXT = { '0': 'keine Deviation', '0.5-2': 'Deviation −0,5 bis +2 Tage (Richtung heute / Vergangenheit, nur für Berührungen)',
-  '1-4': 'Deviation −1 bis +4 Tage (Richtung heute / Vergangenheit, nur für Berührungen)' };
-// contract rolls of the continuous series: [bar index, from, to]
-let rolls = [];
-const contractAt = i => { let c = null; for (const r of rolls) { if (r[0] > i) break; c = r[2]; } return c; };
-let asOf = null, showFuture = false, pinMode = false;
-const pinned = new Set();
-// last bar that may be shown: in as-of mode the future stays hidden unless switched on
-const lastBar = () => asOf === null || showFuture ? N - 1 : asOf;
-// state of a line as it was known at day D: only touches up to D, at least 3 separate points, not broken before D
-const snapshot = (l, D) => {
-  const t = l.t.filter(j => j <= D);
-  let n = 0, last = -9;
-  t.forEach(j => { if (j - last > 1) n++; last = j; });
-  const e = t[t.length - 1];
-  // as the finder: at least 3 separate points and min_length 8 days between first and last known touch
-  if (n < 3 || e - t[0] < 8 || (l.b != null && l.b < D)) return null;
-  return { ...l, t, e, p: l.p - l.m * (l.e - e) };
-};
-const prepare = raw => (asOf === null ? raw : raw.map(l => snapshot(l, asOf)).filter(Boolean)).map((l, id) => {
-  const len = l.e - l.t[0];
-  const end = l.b ?? (asOf === null ? Math.min(l.e + 30, N - 1) : N - 1);
-  const price = j => l.p - l.m * (l.e - j);
-  const pts = []; let last = -9;
-  l.t.forEach(j => { if (j - last > 1) pts.push(j); last = j; });
-  const cls = len > 1250 ? '5' : len > 250 ? '1' : len > 63 ? 'q' : 's';
-  // min_ratio: distance of the middlemost touch to the nearer end, as share of the length (neighbours of the ends count as the end)
-  const inner = l.t.filter(j => j - l.t[0] > 1 && l.e - j > 1);
-  const ratio = len ? Math.max(0, ...inner.map(j => Math.min(j - l.t[0], l.e - j))) / len : 0;
-  return { id, side: l.s, dir: l.d, t: l.t, pts: pts.length, len, start: l.t[0], det: l.e, brk: l.b, end, price, m: l.m, cls, ratio };
-});
-let lines = [];
-const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), tip = document.getElementById('tip');
-const sel = { l: new Set(['q']), s: new Set(['u', 'l']), ratio: 0.15 };
-let view = { a: 0, b: N - 1 }, hover = null, mouse = null, activeRow = null;
-const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const fmt = d => { const [y, m, t] = d.split('-'); return `${t}.${m}.${y}`; };
-const sideName = s => s === 'u' ? 'Angebot (Hochs)' : 'Nachfrage (Tiefs)';
-const dirName = d => d === 'r' ? 'steigend' : 'fallend';
-
-const de = v => String(v).replace('.', ',');
-function updateMeta(meta) {
-  document.getElementById('meta').textContent =
-    `Kurse: angepasste Endlosreihe (rückwärts verkettet, Faktor je Rollen); die Werte weichen deshalb vom damals notierten Preis ab. ` +
-    `Toleranz ${curTol} Ticks = ${num(curTol * TICK)} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch = erstes Tagestief bzw. -hoch jenseits der Linie. ` +
-    `${DEV_TXT[curDev]}. Bei dieser Einstellung ${meta.n.toLocaleString('de-DE')} Linien insgesamt.` +
-    (MK.verdict === 'grob' ? ' Achtung: Markt ist für Swaplines grob aufgelöst (tägliche Spanne unter 20 Ticks).' : '');
-}
-
-const M = { l: 58, r: 12, t: 12, b: 26 };
-let W = 0, H = 0, dpr = 1;
-function resize() {
-  dpr = window.devicePixelRatio || 1;
-  W = cv.clientWidth; H = cv.clientHeight;
-  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  draw();
-}
-const visible = () => lines.filter(l => sel.l.has(l.cls) && sel.s.has(l.side) && l.ratio >= sel.ratio - 1e-9 &&l.end >= view.a && l.start <= view.b);
-
-function scales() {
-  let lo = Infinity, hi = -Infinity;
-  for (let i = Math.max(0, Math.floor(view.a)); i <= Math.min(lastBar(), Math.ceil(view.b)); i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
-  if (!isFinite(lo)) { lo = bars[lastBar()].l; hi = bars[lastBar()].h; }
-  const pad = (hi - lo) * 0.06 || 1;
-  const y0 = lo - pad, y1 = hi + pad, span = view.b - view.a + 1;
-  return {
-    x: i => M.l + (i - view.a + 0.5) * (W - M.l - M.r) / span,
-    y: p => M.t + (y1 - p) / (y1 - y0) * (H - M.t - M.b),
-    inv: px => view.a + (px - M.l) / ((W - M.l - M.r) / span) - 0.5,
-    y0, y1, span
-  };
-}
-
-function niceStep(range, target) {
-  const raw = range / target, p = Math.pow(10, Math.floor(Math.log10(raw)));
-  return [1, 2, 2.5, 5, 10].map(k => k * p).find(s => s >= raw);
-}
-
-function draw() {
-  if (!W || !N) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-  const S = scales();
-  const cInk3 = css('--ink-3'), cGrid = css('--grid'), cCandle = css('--candle'), cSurf = css('--surface');
-  const cSide = { u: css('--supply'), l: css('--demand') };
-  ctx.font = '11px ' + css('--mono');
-  ctx.fillStyle = cInk3; ctx.strokeStyle = cGrid; ctx.lineWidth = 1;
-  const step = niceStep(S.y1 - S.y0, 6);
-  ctx.textAlign = 'right';
-  for (let p = Math.ceil(S.y0 / step) * step; p <= S.y1; p += step) {
-    const y = Math.round(S.y(p)) + 0.5;
-    ctx.beginPath(); ctx.moveTo(M.l, y); ctx.lineTo(W - M.r, y); ctx.stroke();
-    ctx.fillText(p.toLocaleString('de-DE', { maximumFractionDigits: 6 }), M.l - 8, y + 4);
-  }
-  ctx.textAlign = 'center';
-  const months = S.span > 2500 ? 24 : S.span > 1000 ? 12 : S.span > 300 ? 3 : 1;
-  let lastLabel = -1e9;
-  for (let i = Math.max(1, Math.ceil(view.a)); i <= Math.min(N - 1, view.b); i++) {
-    const m0 = +bars[i - 1].d.slice(5, 7), m1 = +bars[i].d.slice(5, 7);
-    if (m0 === m1) continue;
-    const y = +bars[i].d.slice(0, 4), mi = (y * 12 + m1 - 1);
-    if (mi % months) continue;
-    const x = S.x(i);
-    if (x - lastLabel < 46) continue;
-    lastLabel = x;
-    const lab = m1 === 1 ? String(y) : ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'][m1 - 1];
-    ctx.fillText(lab, x, H - 8);
-  }
-
-  ctx.save();
-  ctx.beginPath(); ctx.rect(M.l, M.t, W - M.l - M.r, H - M.t - M.b); ctx.clip();
-  const pxPerBar = (W - M.l - M.r) / S.span;
-  ctx.strokeStyle = cCandle; ctx.fillStyle = cCandle;
-  if (pxPerBar < 3) {
-    const cols = new Map();
-    for (let i = Math.max(0, Math.floor(view.a)); i <= Math.min(lastBar(), Math.ceil(view.b)); i++) {
-      const c = Math.round(S.x(i)), b = bars[i], v = cols.get(c);
-      cols.set(c, v ? [Math.max(v[0], b.h), Math.min(v[1], b.l)] : [b.h, b.l]);
-    }
-    ctx.beginPath();
-    cols.forEach(([h, l], c) => { ctx.moveTo(c + 0.5, S.y(h)); ctx.lineTo(c + 0.5, S.y(l) + 0.5); });
-    ctx.stroke();
-  } else {
-    const cw = Math.max(1, pxPerBar * 0.6);
-    for (let i = Math.max(0, Math.floor(view.a)); i <= Math.min(lastBar(), Math.ceil(view.b)); i++) {
-      const b = bars[i], x = Math.round(S.x(i)) + 0.5;
-      ctx.beginPath(); ctx.moveTo(x, S.y(b.h)); ctx.lineTo(x, S.y(b.l)); ctx.stroke();
-      const top = S.y(Math.max(b.o, b.c)), hgt = Math.max(1, Math.abs(S.y(b.o) - S.y(b.c)));
-      if (b.c >= b.o) { ctx.fillStyle = cSurf; ctx.fillRect(x - cw / 2, top, cw, hgt); ctx.strokeRect(x - cw / 2, top, cw, hgt); }
-      else { ctx.fillStyle = cCandle; ctx.fillRect(x - cw / 2, top, cw, hgt); }
-    }
-  }
-
-  ctx.font = '10px ' + css('--mono'); ctx.textAlign = 'left';
-  // roll markers only when zoomed in far enough (about 3 years or less), otherwise they turn into a grid
-  if (S.span <= 800) rolls.forEach(([i, from, to]) => {
-    if (from === null || i < view.a || i > view.b || i > lastBar()) return;
-    const x = Math.round(S.x(i) - pxPerBar / 2) + 0.5;
-    ctx.strokeStyle = cInk3; ctx.globalAlpha = 0.55; ctx.setLineDash([1, 3]); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x, M.t); ctx.lineTo(x, H - M.b); ctx.stroke(); ctx.setLineDash([]);
-    if (pxPerBar > 0.6) { ctx.fillStyle = cInk3; ctx.globalAlpha = 0.9; ctx.fillText(to.slice(2), x + 3, M.t + 10); }
-    ctx.globalAlpha = 1;
-  });
-  ctx.font = '11px ' + css('--mono');
-  if (asOf !== null && asOf <= view.b) {
-    const x = S.x(asOf) + pxPerBar / 2;
-    ctx.fillStyle = cInk3; ctx.globalAlpha = 0.08; ctx.fillRect(x, M.t, W - M.r - x, H - M.t - M.b); ctx.globalAlpha = 1;
-    ctx.strokeStyle = cInk3; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x, M.t); ctx.lineTo(x, H - M.b); ctx.stroke();
-  }
-  const vis = visible();
-  const focus = hover ?? activeRow;
-  const dim = focus !== null || pinned.size > 0;
-  const lb = lastBar();
-  const drawLine = (l, strong) => {
-    const c = cSide[l.side];
-    const end = Math.min(l.end, lb);
-    ctx.globalAlpha = !dim ? (l.cls === '5' ? 0.9 : 0.7) : strong ? 1 : 0.12;
-    ctx.strokeStyle = c; ctx.lineWidth = strong ? 3 : l.cls === '5' ? 2 : 1.5; ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(S.x(l.start), S.y(l.price(l.start))); ctx.lineTo(S.x(l.det), S.y(l.price(l.det))); ctx.stroke();
-    ctx.setLineDash([4, 4]); ctx.lineWidth = strong ? 2 : 1.25;
-    ctx.beginPath(); ctx.moveTo(S.x(l.det), S.y(l.price(l.det))); ctx.lineTo(S.x(end), S.y(l.price(end))); ctx.stroke();
-    ctx.setLineDash([]);
-    if (strong || pxPerBar > 1.5) {
-      ctx.fillStyle = c; ctx.strokeStyle = cSurf; ctx.lineWidth = 2;
-      l.t.forEach(j => { ctx.beginPath(); ctx.arc(S.x(j), S.y(l.price(j)), strong ? 5 : 3.5, 0, 7); ctx.fill(); ctx.stroke(); });
-    }
-    if (l.brk !== null && l.brk !== undefined && l.brk <= lb) {
-      const x = S.x(l.brk), y = S.y(l.price(l.brk)), s = strong ? 6 : 4;
-      ctx.strokeStyle = css('--ink'); ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s); ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s); ctx.stroke();
-    }
-  };
-  vis.forEach(l => { if (l.id !== focus && !pinned.has(l.id)) drawLine(l, false); });
-  vis.forEach(l => { if (l.id !== focus && pinned.has(l.id)) drawLine(l, true); });
-  const f = focus !== null && lines[focus];
-  if (f) drawLine(f, true);
-  ctx.globalAlpha = 1;
-  const sz = Math.max(4, Math.min(7, pxPerBar * 1.2));
-  cot.forEach(c => {
-    if (c.pub < view.a - 1 || c.rep > view.b + 1 || c.pub > lastBar()) return;
-    const bull = c.n > 0, col = css(bull ? '--bull' : '--bear');
-    const y = bull ? S.y(Math.min(bars[c.rep].l, bars[c.pub].l)) + sz + 4 : S.y(Math.max(bars[c.rep].h, bars[c.pub].h)) - sz - 4;
-    const x0 = S.x(c.rep), x1 = S.x(c.pub);
-    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([1, 2]);
-    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = col; ctx.beginPath();
-    if (bull) { ctx.moveTo(x1, y - sz); ctx.lineTo(x1 - sz, y + sz * 0.7); ctx.lineTo(x1 + sz, y + sz * 0.7); }
-    else { ctx.moveTo(x1, y + sz); ctx.lineTo(x1 - sz, y - sz * 0.7); ctx.lineTo(x1 + sz, y - sz * 0.7); }
-    ctx.closePath(); ctx.fill();
-  });
-  if (mouse) {
-    ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
-    const x = Math.round(S.x(mouse.i)) + 0.5;
-    ctx.beginPath(); ctx.moveTo(x, M.t); ctx.lineTo(x, H - M.b); ctx.stroke(); ctx.setLineDash([]);
-  }
-  ctx.restore();
-
-  document.getElementById('range').innerHTML = `Ausschnitt <b>${fmt(bars[Math.max(0, Math.ceil(view.a))].d)} – ${fmt(bars[Math.min(N - 1, Math.floor(view.b))].d)}</b>`;
-  document.getElementById('count').innerHTML = `<b>${vis.length.toLocaleString('de-DE')}</b> Linien sichtbar`;
-  table(vis);
-}
-
-let tableKey = '';
-function table(vis) {
-  const top = [...vis].sort((a, b) => b.len - a.len).slice(0, 15);
-  const key = top.map(l => l.id).join(',');
-  if (key === tableKey) { highlightRows(); return; }
-  tableKey = key;
-  const tb = document.getElementById('rows');
-  tb.innerHTML = '';
-  top.forEach(l => {
-    const tr = document.createElement('tr');
-    tr.dataset.id = l.id; tr.tabIndex = 0;
-    tr.innerHTML = `<td><span class="dot" style="background:var(${l.side === 'u' ? '--supply' : '--demand'})"></span>${sideName(l.side)}</td>` +
-      `<td>${dirName(l.dir)}</td><td>${fmt(bars[l.start].d)}</td><td>${fmt(bars[l.det].d)}</td><td>${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : '–'}</td>` +
-      `<td class="num">${l.len.toLocaleString('de-DE')}</td><td class="num">${l.pts}</td><td class="num">${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)}</td>`;
-    const on = () => { activeRow = l.id; draw(); }, off = () => { activeRow = null; draw(); };
-    tr.addEventListener('mouseenter', on); tr.addEventListener('mouseleave', off);
-    tr.addEventListener('focus', on); tr.addEventListener('blur', off);
-    tr.addEventListener('click', () => pinMode ? togglePin(l.id) : zoomTo(l.start - (l.end - l.start) * 0.15, l.end + (l.end - l.start) * 0.15));
-    tb.appendChild(tr);
-  });
-  highlightRows();
-}
-function highlightRows() {
-  const f = hover ?? activeRow;
-  document.querySelectorAll('#rows tr').forEach(tr => tr.classList.toggle('active', +tr.dataset.id === f || pinned.has(+tr.dataset.id)));
-}
-
-function zoomTo(a, b) {
-  const span = Math.max(20, b - a);
-  a = Math.max(0, a); b = Math.min(N - 1, a + span); a = Math.max(0, b - span);
-  view = { a, b }; draw();
-}
-function nearestLine(px, py) {
-  const S = scales(); let best = null, bd = 7;
-  visible().forEach(l => {
-    const x1 = S.x(l.start), y1 = S.y(l.price(l.start)), e = Math.min(l.end, lastBar()), x2 = S.x(e), y2 = S.y(l.price(e));
-    const dx = x2 - x1, dy = y2 - y1, t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1)));
-    const d = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-    if (d < bd) { bd = d; best = l.id; }
-  });
-  return best;
-}
-
-let drag = null;
-cv.addEventListener('wheel', ev => {
-  ev.preventDefault();
-  const S = scales(), r = cv.getBoundingClientRect(), c = S.inv(ev.clientX - r.left);
-  const k = Math.exp(ev.deltaY * 0.0015), span = Math.min(N, Math.max(20, (view.b - view.a) * k));
-  const f = (c - view.a) / (view.b - view.a || 1);
-  zoomTo(c - f * span, c - f * span + span);
-}, { passive: false });
-cv.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, x0: ev.clientX, y0: ev.clientY, a: view.a, b: view.b }; cv.classList.add('drag'); cv.setPointerCapture(ev.pointerId); });
-cv.addEventListener('pointerup', ev => {
-  const click = drag && Math.hypot(ev.clientX - drag.x0, ev.clientY - drag.y0) < 4;
-  drag = null; cv.classList.remove('drag');
-  if (click && pinMode) {
-    const r = cv.getBoundingClientRect(), id = nearestLine(ev.clientX - r.left, ev.clientY - r.top);
-    if (id !== null) togglePin(id);
-  }
-});
-function togglePin(id) {
-  pinned.has(id) ? pinned.delete(id) : pinned.add(id);
-  document.getElementById('pin-clear').hidden = pinned.size === 0;
-  highlightRows(); draw();
-}
-cv.addEventListener('dblclick', () => zoomTo(0, N - 1));
-cv.addEventListener('pointermove', ev => {
-  if (!N) return;
-  const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
-  if (drag) {
-    const per = (drag.b - drag.a + 1) / (W - M.l - M.r), d = (ev.clientX - drag.x) * per;
-    zoomTo(drag.a - d, drag.b - d); return;
-  }
-  const S = scales(), i = Math.max(0, Math.min(N - 1, Math.round(S.inv(px))));
-  mouse = { i }; hover = nearestLine(px, py); draw();
-  const b = bars[i];
-  let html = i > lastBar() ? `<b>${fmt(b.d)}</b><br>Kurs ausgeblendet` : `<b>${fmt(b.d)}</b>${rolls.length ? ' · ' + contractAt(i) : ''}<br>Eröffnung ${num(b.o)}<br>Hoch ${num(b.h)}<br>Tief ${num(b.l)}<br>Schluss ${num(b.c)}`;
-  cot.filter(c => (c.pub === i || c.rep === i) && c.pub <= lastBar()).forEach(c => {
-    html += `<br>—<br><b>COT netto ${cotLb} W: ${c.n > 0 ? '+' : ''}${c.n} ${c.n > 0 ? '▲ bullish' : '▼ bearish'}</b><br>Stand Di ${fmt(c.rd)}, bekannt ab ${fmt(bars[c.pub].d)}`;
-  });
-  if (hover !== null) {
-    const l = lines[hover];
-    html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
-      `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
-  }
-  tip.innerHTML = html; tip.hidden = false;
-  tip.style.left = (px > W - 220 ? px - tip.offsetWidth - 14 : px + 14) + 'px';
-  tip.style.top = Math.max(4, Math.min(py + 14, H - tip.offsetHeight - 8)) + 'px';
-});
-cv.addEventListener('pointerleave', () => { mouse = null; hover = null; tip.hidden = true; draw(); });
-
-document.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => {
-  const z = b.dataset.z; z === 'all' ? zoomTo(0, N - 1) : zoomTo(N - 1 - +z, N - 1);
-}));
-const toggle = (attr, set) => document.querySelectorAll(`[data-${attr}]`).forEach(b => b.addEventListener('click', () => {
-  const v = b.dataset[attr];
-  set.has(v) ? set.delete(v) : set.add(v);
-  b.setAttribute('aria-pressed', set.has(v));
-  tableKey = ''; draw();
-}));
-toggle('l', sel.l); toggle('s', sel.s);
-const ratioIn = document.getElementById('ratio'), ratioOut = document.getElementById('ratio-out');
-const tolIn = document.getElementById('tol'), tolOut = document.getElementById('tol-out');
-let tolReq = 0;
-async function loadLines() {
-  const t = curTol, key = `${curSym}_${devFile(curDev)}`, req = ++tolReq;
-  tolOut.textContent = `${t} Ticks …`;
-  try {
-    asofOut.textContent = asOf === null ? '' : fmt(bars[asOf].d) + (signalInfo && signalInfo.day === asOf ? ` · ${signalInfo.text}` : '');
-    if (!cache[key]) {
-      const res = await fetch(`lines_${key}.txt`);
-      if (!res.ok) throw new Error(res.status);
-      // base64 of gzipped JSON (the artifact host serves no .gz files)
-      const bin = Uint8Array.from(atob((await res.text()).trim()), c => c.charCodeAt(0));
-      const txt = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-      cache[key] = JSON.parse(txt);
-    }
-    if (req !== tolReq) return;
-    const lkey = l => `${l.side}${l.dir}${l.start}${l.m}`;
-    const keep = new Set([...pinned].map(id => lines[id] && lkey(lines[id])));
-    const set = cache[key][t];
-    if (!set) throw new Error('tol');
-    // compact rows: [side+dir, first touch + deltas, slope in ticks per day, break - last touch]; anchor price = bar high/low at the last touch
-    lines = prepare(set.l.map(([sd, td, m, bd]) => {
-      const tt = []; td.forEach((d, k) => tt.push(k ? tt[k - 1] + d : d));
-      const e = tt[tt.length - 1];
-      return { s: sd[0], d: sd[1], t: tt, m: m * TICK, e, b: bd == null ? null : e + bd, p: sd[0] === 'l' ? bars[e].l : bars[e].h };
-    }));
-    pinned.clear();
-    lines.forEach(l => { if (keep.has(lkey(l)) || pendingPins.has(lkey(l))) pinned.add(l.id); });
-    pendingPins.clear();
-    document.getElementById('pin-clear').hidden = pinned.size === 0;
-    hover = null; activeRow = null; tableKey = '';
-    tolOut.textContent = `${t} Ticks = ${num(t * TICK)}`;
-    updateMeta(set);
-    draw();
-  } catch (e) {
-    tolOut.textContent = `${t} Ticks – Daten fehlen`;
-  }
-}
-tolIn.addEventListener('input', () => { curTol = TOLS[+tolIn.value]; loadLines(); });
-document.querySelectorAll('[data-dev]').forEach(b => b.addEventListener('click', () => {
-  curDev = b.dataset.dev;
-  document.querySelectorAll('[data-dev]').forEach(x => x.setAttribute('aria-pressed', x === b));
-  loadLines();
-}));
-ratioIn.addEventListener('input', () => {
-  sel.ratio = +ratioIn.value;
-  ratioOut.textContent = sel.ratio === 0 ? 'aus' : sel.ratio.toFixed(2).replace('.', ',');
-  tableKey = ''; draw();
-});
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
-new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-window.addEventListener('resize', resize);
-const asofOut = document.getElementById('asof-out');
-// COT net signals of the current market: { rep: Tuesday bar, pub: Friday bar, n: score }
-let cotAll = null, cotLb = 26, cot = [];
-function prepareCot() {
-  cot = [];
-  const rows = cotAll && MK && cotAll[MK.sym] && cotAll[MK.sym][cotLb];
-  if (!rows || !cotLb) return;
-  const firstAt = d => { const i = bars.findIndex(b => b.d >= d); return i < 0 ? null : i; };
-  rows.forEach(([rd, n]) => {
-    const t = new Date(rd + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 3);
-    const rep = firstAt(rd), pub = firstAt(t.toISOString().slice(0, 10));
-    if (rep !== null && pub !== null) cot.push({ rep, pub, n, rd });
-  });
-}
-document.querySelectorAll('[data-cot]').forEach(b => b.addEventListener('click', () => {
-  cotLb = +b.dataset.cot;
-  document.querySelectorAll('[data-cot]').forEach(x => x.setAttribute('aria-pressed', x === b));
-  prepareCot(); draw();
-}));
-let signalInfo = null;
-const pendingPins = new Set();
-// Signal lines: falling resistance (long) or rising support (short), at least 63 days from first to last known touch.
-// A signal day is the first day the price comes near such a line ("near" for now: within half the
-// average daily range of the last 20 bars, without breaking it), including the touch that makes it a signal line.
-async function randomSignal() {
-  const key = `${curSym}_${devFile(curDev)}`;
-  if (!cache[key]) await loadLines();
-  const set = cache[key] && cache[key][curTol];
-  if (!set) return;
-  let a = bars.findIndex(b => b.d >= '2010-01-01'), z = bars.findLastIndex(b => b.d <= '2020-12-31');
-  if (a < 0 || z < a) { a = 0; z = N - 1; }
-  const rng = []; let sum = 0;
-  bars.forEach((b, i) => { sum += b.h - b.l; if (i >= 20) sum -= bars[i - 20].h - bars[i - 20].l; rng.push(sum / Math.min(i + 1, 20)); });
-  const byDay = new Map();
-  const add = (day, x) => { if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push(x); };
-  for (const [sd, td, mt, bd] of set.l) {
-    if (sd !== 'uf' && sd !== 'lr') continue;
-    const tt = []; td.forEach((d, k) => tt.push(k ? tt[k - 1] + d : d));
-    const e = tt[tt.length - 1], b = bd == null ? null : e + bd, m = mt * TICK, up = sd === 'uf';
-    const p = up ? bars[e].h : bars[e].l, line = j => p - m * (e - j);
-    const key = `${sd[0]}${sd[1]}${tt[0]}${m}`;
-    // walk the days after the line became a signal line (>= 3 separate points, >= 63 days) up to its break
-    let n = 0, last = -9, k = 0, near = false, okK = -1, ok = false;
-    for (let d = tt[0]; d <= Math.min(b ?? N - 1, z); d++) {
-      while (k < tt.length && tt[k] <= d) { if (tt[k] - last > 1) n++; last = tt[k]; k++; }
-      const lastT = tt[k - 1], len = lastT - tt[0];
-      if (n < 3 || len <= 63) continue;
-      if (okK !== k) { // min_ratio only changes with a new touch
-        const inner = tt.slice(0, k).filter(j => j - tt[0] > 1 && lastT - j > 1);
-        ok = Math.max(0, ...inner.map(j => Math.min(j - tt[0], lastT - j))) / len >= sel.ratio - 1e-9; okK = k;
-      }
-      if (!ok) continue;
-      const cls = len > 1250 ? '5' : len > 250 ? '1' : 'q';
-      if (d === b) break; // the signal is a strong line near the price, not its break
-      const dist = up ? line(d) - bars[d].h : bars[d].l - line(d);
-      const isNear = dist >= 0 && dist <= rng[d] / 2;
-      if (isNear && !near && d >= a) add(d, { key, up, kind: 'Annäherung', cls, ticks: Math.round(dist / TICK) });
-      near = isNear;
-    }
-  }
-  const days = [...byDay.keys()];
-  if (!days.length) { asofOut.textContent = 'Kein Signal 2010–2020 bei dieser Einstellung.'; return; }
-  const day = days[Math.floor(Math.random() * days.length)], sig = byDay.get(day);
-  sig.forEach(x => {
-    pendingPins.add(x.key);
-    if (!sel.l.has(x.cls)) document.getElementById(`l-${x.cls}`).click();
-    if (!sel.s.has(x.up ? 'u' : 'l')) document.getElementById(x.up ? 's-u' : 's-l').click();
-  });
-  const word = x => x.up ? 'fallender Widerstand' : 'steigende Unterstützung';
-  const nL = sig.filter(x => x.up).length, nS = sig.length - nL;
-  signalInfo = { day, text: [nL ? `▲ long${nL > 1 ? ` ×${nL}` : ''}` : '', nS ? `▼ short${nS > 1 ? ` ×${nS}` : ''}` : ''].filter(Boolean).join(' · ') };
-  hideFuture();
-  setAsOf(day);
-}
-document.getElementById('asof-signal').addEventListener('click', randomSignal);
-// a new random date always starts with the price after the as-of day hidden
-function hideFuture() {
-  showFuture = false;
-  document.getElementById('asof-future').setAttribute('aria-pressed', false);
-}
-function setAsOf(i) {
-  asOf = i;
-  if (i !== null) zoomTo(i - 320, i + 80); else zoomTo(0, N - 1);
-  loadLines();
-}
-// step the as-of day, view moves along so the marker keeps its place
-function stepAsOf(d) {
-  if (asOf === null) return;
-  const i = Math.max(0, Math.min(N - 1, asOf + d));
-  view = { a: view.a + (i - asOf), b: view.b + (i - asOf) };
-  asOf = i; loadLines();
-}
-document.getElementById('asof-prev').addEventListener('click', () => stepAsOf(-1));
-document.getElementById('asof-next').addEventListener('click', () => stepAsOf(1));
-document.addEventListener('keydown', ev => {
-  if (ev.target.closest('input, textarea')) return;
-  if (ev.key === 'ArrowLeft') { stepAsOf(-1); ev.preventDefault(); }
-  if (ev.key === 'ArrowRight') { stepAsOf(1); ev.preventDefault(); }
-});
-document.getElementById('asof-rand').addEventListener('click', () => {
-  hideFuture();
-  let a = bars.findIndex(b => b.d >= '2010-01-01'), z = bars.findLastIndex(b => b.d <= '2020-12-31');
-  if (a < 0 || z < a) { a = Math.min(320, N - 1); z = Math.max(a, N - 81); }
-  setAsOf(a + Math.floor(Math.random() * (z - a + 1)));
-});
-document.getElementById('asof-off').addEventListener('click', () => setAsOf(null));
-  document.getElementById('asof-future').addEventListener('click', ev => {
-    showFuture = !showFuture; ev.currentTarget.setAttribute('aria-pressed', showFuture); tableKey = ''; draw();
-  });
-  document.getElementById('pin-mode').addEventListener('click', ev => {
-    pinMode = !pinMode; ev.currentTarget.setAttribute('aria-pressed', pinMode); cv.style.cursor = pinMode ? 'pointer' : '';
-  });
-  document.getElementById('pin-clear').addEventListener('click', () => { pinned.clear(); document.getElementById('pin-clear').hidden = true; highlightRows(); draw(); });
-// switching markets keeps the as-of date (if the market has data there) and the view around it
-const mktSel = document.getElementById('mkt');
-async function loadMarket(sym, date) {
-  if (!mcache[sym]) {
-    const res = await fetch(`market_${sym}.json`);
-    if (!res.ok) throw new Error(res.status);
-    mcache[sym] = await res.json();
-  }
-  MK = mcache[sym]; curSym = sym; mktSel.value = sym;
-  bars = MK.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c })); N = bars.length;
-  TICK = MK.tick; DEC = MK.dec;
-  const idx = new Map(bars.map((b, i) => [b.d, i]));
-  rolls = MK.rolls.map(([d, from, to]) => [idx.get(d), from, to]).filter(r => r[0] !== undefined);
-  prepareCot();
-  document.getElementById('title').textContent = `${MK.name} (${MK.sym}) – Swaplines ${MK.from.slice(0, 4)}–${MK.to.slice(0, 4)}`;
-  document.getElementById('eyebrow').textContent = `${MK.sym} · ${MK.cat} · Tageskerzen · Fenster = ganze Historie`;
-  lines = []; pinned.clear(); hover = null; activeRow = null; tableKey = '';
-  const i = date ? bars.findIndex(b => b.d >= date) : -1;
-  i >= 0 ? setAsOf(i) : setAsOf(null);
-}
-mktSel.addEventListener('change', () => loadMarket(mktSel.value, asOf !== null ? bars[asOf].d : null));
-resize();
-Promise.all([
-  fetch('markets.json').then(r => r.json()),
-  fetch('asof.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
-  fetch('cot_net.json').then(r => r.ok ? r.json() : null).catch(() => null)
-]).then(([mk, j, ca]) => {
-  cotAll = ca;
-  const groups = {};
-  mk.forEach(m => (groups[m.cat] ??= []).push(m));
-  Object.keys(groups).sort((a, b) => a.localeCompare(b, 'de')).forEach(cat => {
-    const og = document.createElement('optgroup'); og.label = cat;
-    groups[cat].sort((a, b) => a.name.localeCompare(b.name, 'de')).forEach(m => {
-      const o = document.createElement('option'); o.value = m.sym; o.textContent = `${m.name} (${m.sym})${m.verdict === 'grob' ? ' – grob' : ''}`;
-      og.appendChild(o);
-    });
-    mktSel.appendChild(og);
-  });
-  const sym = j && j.market && mk.some(m => m.sym === j.market) ? j.market : mk.some(m => m.sym === 'GC') ? 'GC' : mk[0].sym;
-  loadMarket(sym, j && j.date);
-});
-</script>
+<script type="module" src="app.mjs"></script>
 

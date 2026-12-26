@@ -196,3 +196,41 @@ export function loadSettings(storage, defaults) {
 export function saveSettings(storage, settings) {
   try { storage?.setItem(SETTINGS_KEY, JSON.stringify(settings)); return true; } catch { return false; }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Phase 3: display helpers (display only — all calculations stay on daily bars)
+
+// display candles: 'day' | 'week' (Monday-based) | 'month'; each knows its daily bars i0..i1
+const mondayOf = d => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
+export function aggregateBars(bars, unit) {
+  if (unit === 'day') return bars.map((b, i) => ({ d: b.d, o: b.o, h: b.h, l: b.l, c: b.c, i0: i, i1: i }));
+  const keyOf = unit === 'week' ? b => mondayOf(b.d) : b => b.d.slice(0, 7);
+  const out = [];
+  let cur = null, key = null;
+  bars.forEach((b, i) => {
+    const k = keyOf(b);
+    if (k !== key) { cur = { d: b.d, o: b.o, h: b.h, l: b.l, c: b.c, i0: i, i1: i }; out.push(cur); key = k; return; }
+    cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.i1 = i;
+  });
+  return out;
+}
+
+// detail level by visible span in trading days; lod = { week, month } thresholds
+export function detailLevel(span, lod) {
+  if (span > lod.month) return { unit: 'month', locked: ['s', 'q'] };
+  if (span > lod.week) return { unit: 'week', locked: ['s'] };
+  return { unit: 'day', locked: [] };
+}
+export const effectiveLengths = (sel, level) => new Set([...sel].filter(c => !level.locked.includes(c)));
+
+// market dropdown: optional "Favoriten" group on top (only with at least one known favourite), then the
+// categories alphabetically; markets sorted by name and kept in their category as well
+export function groupMarkets(markets, favorites) {
+  const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+  const cats = new Map();
+  markets.forEach(m => { if (!cats.has(m.cat)) cats.set(m.cat, []); cats.get(m.cat).push(m); });
+  const groups = [...cats.keys()].sort((a, b) => a.localeCompare(b, 'de')).map(label => ({ label, markets: cats.get(label).sort(byName) }));
+  const fav = markets.filter(m => favorites.includes(m.sym)).sort(byName);
+  return fav.length ? [{ label: 'Favoriten', markets: fav }, ...groups] : groups;
+}
+export const toggleFavorite = (favorites, sym) => favorites.includes(sym) ? favorites.filter(s => s !== sym) : [...favorites, sym];

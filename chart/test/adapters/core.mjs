@@ -20,5 +20,5 @@ export const name = 'core';
 export const available = existsSync(file);
 export const {
   decodeFile, decodeRows, encodeTolerances, decodeTolerance, snapshot, prepare, visible, linesInView,
-  signalDays, pickSignal, priceAt, createCache, loadSettings, saveSettings, factorAt, nominal, contractInfo,
+  signalDays, pickSignal, priceAt, createCache, loadSettings, saveSettings, factorAt, nominal, contractInfo, aggregateBars, detailLevel, effectiveLengths, groupMarkets, toggleFavorite,
 } = core;
