@@ -5,7 +5,7 @@
 #   lines_<S>_<dev>.txt      old format (base64 of gzipped JSON of all tolerances), kept until the chart reads v2
 # Usage: ruby pack.rb <SYM> <dest>
 require "csv"; require "json"; require "zlib"; require "base64"; require "fileutils"
-OUT = "/tmp/swaptest/all"; SER = "/var/cotcube/swaplines/series"; BARDATA = "/var/cotcube/bardata/daily"
+OUT = ENV.fetch("OUT", "/tmp/swaptest/all"); SER = ENV.fetch("SER", "/var/cotcube/swaplines/series"); BARDATA = "/var/cotcube/bardata/daily"
 TICK_FIX = { "SB" => 0.01, "KC" => 0.05, "CT" => 0.01, "J6" => 0.00005 }
 CAT_DE = { "currencies" => "Währungen", "energies" => "Energie", "grains" => "Getreide", "indices" => "Indizes",
            "interest" => "Zinsen", "meats" => "Fleisch", "metals" => "Metalle", "softs" => "Softs" }
