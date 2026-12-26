@@ -1,0 +1,16 @@
+# Pipeline
+
+Skripte, die auf n1h01 die Daten für den Chart erzeugen. Bisher lagen sie in `/tmp` auf n1h01;
+die Pfade darin zeigen noch dorthin (`/tmp/swaptest/all`, `/tmp/swaptest/cotcube-swaplines`).
+
+| Skript | Zweck |
+|---|---|
+| `run_all.sh` | Swaplines für alle 44 Märkte × 6 Toleranzen (Ticks) × 3 Deviations, ganze Historie, 7 Teile parallel. Braucht Pepes RVM-Ruby 3.2.2 (die C-Erweiterung ist dagegen gebaut). Ausgeschlossen: GE, BJ, R6, DL. |
+| `run_fix.sh` | wie `run_all.sh`, nur für eine feste Marktliste (Nachrechnung nach dem Rundungs-Fix) |
+| `pack.rb`, `pack_done.sh` | packt fertige Märkte fürs Web: `market_<S>.json` (Kurse, Rollen, Meta) und `lines_<S>_<dev>.txt` (Base64 von gzip-JSON, Steigung in Ticks/Tag); `markets.json` als Index |
+| `make_cot_net.rb` | `cot_net.json` (COT-Netto-Signale 26/55 Wochen) aus der COT-Backtest-Tabelle |
+| `cot_net156.rb` | ergänzt 156 Wochen über cftcsource; als pepe laufen lassen (schreibt Cache nach `/var/cotcube/cftc/series`) |
+| `backtest_all.rb`, `mt_all.rb` | alter COT-Backtest (Event-Studie, Markttechnik-Einstieg, Voigt-Ausstieg) |
+| `mt_one.rb`, `mt_exit.rb`, `stab_exit.rb`, `stab_var.rb` | Einzeltrade-Simulationen (Markttechnik, Stab für Stab und Varianten) |
+
+Tickgrößen-Korrekturen gegenüber `symbols.csv`: SB 0,01, KC 0,05, CT 0,01, J6 0,00005.
