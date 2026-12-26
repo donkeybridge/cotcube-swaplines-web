@@ -45,3 +45,154 @@ export function contractInfo(meta) {
   return { tick: meta.tick, tickValue: meta.tick_value, multiplier: meta.multiplier ?? meta.tick_value / meta.tick,
            small: meta.small ?? [], marginPct: meta.margin_pct ?? null };
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Phase 2: lines, as-of state, lines in view, signals, cache, settings
+
+// compact file rows [side+dir, first touch + deltas, slope in ticks/day, break - last touch] -> raw lines
+// { s, d, t, m, e, b, p }; anchor p = bar high (upper) / low (lower) at the last touch e
+export function decodeRows(rows, { bars, tick }) {
+  return rows.map(([sd, td, m, bd]) => {
+    const t = []; td.forEach((d, k) => t.push(k ? t[k - 1] + d : d));
+    const e = t[t.length - 1];
+    return { s: sd[0], d: sd[1], t, m: m * tick, e, b: bd == null ? null : e + bd, p: sd[0] === 'l' ? bars[e].l : bars[e].h };
+  });
+}
+
+export const priceAt = (l, j) => l.p - l.m * (l.e - j);
+const separate = (t, upto = t.length) => { let n = 0, last = -9; for (let k = 0; k < upto; k++) { if (t[k] - last > 1) n++; last = t[k]; } return n; };
+const lengthClass = len => len > 1250 ? '5' : len > 250 ? '1' : len > 63 ? 'q' : 's';
+function minRatio(t, upto = t.length) {
+  const t0 = t[0], e = t[upto - 1], len = e - t0;
+  if (!len) return 0;
+  let best = 0;
+  for (let k = 0; k < upto; k++) { const j = t[k]; if (j - t0 > 1 && e - j > 1) best = Math.max(best, Math.min(j - t0, e - j)); }
+  return best / len;
+}
+
+// state of a line known at the close of day D: touches <= D, >= 3 separate points, >= 8 days between first and
+// last known touch, not broken before D (a break on D itself is known at its close and stays)
+export function snapshot(l, D) {
+  let k = 0; while (k < l.t.length && l.t[k] <= D) k++;
+  if (!k) return null;
+  const t = k === l.t.length ? l.t : l.t.slice(0, k), e = t[k - 1];
+  if (separate(t) < 3 || e - t[0] < 8 || (l.b != null && l.b < D)) return null;
+  return { ...l, t, e, p: l.p - l.m * (l.e - e) };
+}
+
+// per raw line set: start, first day as a valid line (3rd separate point with >= 8 days), break, last touch;
+// built once and kept as long as the raw array lives
+const meta = new WeakMap();
+function lineIndex(raw) {
+  let ix = meta.get(raw);
+  if (ix) return ix;
+  const n = raw.length, start = new Int32Array(n), from = new Int32Array(n), brk = new Int32Array(n), last = new Int32Array(n);
+  raw.forEach((l, i) => {
+    start[i] = l.t[0]; last[i] = l.e; brk[i] = l.b == null ? -1 : l.b; from[i] = -1;
+    let cnt = 0, prev = -9;
+    for (const j of l.t) { if (j - prev > 1) cnt++; prev = j; if (cnt >= 3 && j - l.t[0] >= 8) { from[i] = j; break; } }
+  });
+  ix = { start, from, brk, last };
+  meta.set(raw, ix);
+  return ix;
+}
+
+// lines to draw for a view: same result as snapshot + time-window filter over all lines, but cheap tests on
+// typed arrays first; objects are only created for lines that survive. With a price box (y0, y1) lines whose
+// drawn part lies completely above or below it are dropped (vertical culling).
+export function linesInView(raw, { asOf = null, N, sel, view, y0 = -Infinity, y1 = Infinity, lastBar = N - 1 }) {
+  const { start, from, brk, last } = lineIndex(raw), out = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (start[i] > view.b) continue;
+    if (asOf !== null && (from[i] < 0 || from[i] > asOf || (brk[i] >= 0 && brk[i] < asOf))) continue;
+    const r = raw[i];
+    if (!sel.s.has(r.s)) continue;
+    const end = brk[i] >= 0 ? brk[i] : asOf === null ? Math.min(last[i] + 30, N - 1) : N - 1;
+    if (end < view.a) continue;
+    const a = Math.max(start[i], view.a), b = Math.min(Math.min(end, lastBar), view.b);
+    if (a <= b) {
+      const pa = priceAt(r, a), pb = priceAt(r, b);
+      if (Math.max(pa, pb) < y0 || Math.min(pa, pb) > y1) continue;
+    } else if (y0 !== -Infinity || y1 !== Infinity) continue;
+    const l = asOf === null ? r : snapshot(r, asOf);
+    if (!l) continue;
+    if (!sel.l.has(lengthClass(l.e - l.t[0])) || minRatio(l.t) < sel.ratio - 1e-9) continue;
+    out.push(l);
+  }
+  return out;
+}
+
+// signal days: first day the price comes near a strong line (falling resistance / rising support, > 63 days,
+// >= 3 separate points, min_ratio), near = within `near` × average daily range of the last 20 bars, without
+// breaking it; days inside [from, to] (default 2010–2020). Map(day -> [{ key, up, kind, cls, ticks }])
+export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from = '2010-01-01', to = '2020-12-31' }) {
+  const N = bars.length;
+  let a = bars.findIndex(b => b.d >= from), z = bars.findLastIndex(b => b.d <= to);
+  if (a < 0 || z < a) { a = 0; z = N - 1; }
+  const rng = new Float64Array(N); let sum = 0;
+  bars.forEach((b, i) => { sum += b.h - b.l; if (i >= 20) sum -= bars[i - 20].h - bars[i - 20].l; rng[i] = sum / Math.min(i + 1, 20); });
+  const byDay = new Map();
+  const add = (day, x) => { if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push(x); };
+  for (const [sd, td, mt, bd] of set.l) {
+    if (sd !== 'uf' && sd !== 'lr') continue;
+    const tt = []; td.forEach((d, k) => tt.push(k ? tt[k - 1] + d : d));
+    const e = tt[tt.length - 1], b = bd == null ? null : e + bd, m = mt * tick, up = sd === 'uf';
+    const p = up ? bars[e].h : bars[e].l, line = j => p - m * (e - j);
+    const key = `${sd[0]}${sd[1]}${tt[0]}${m}`;
+    let n = 0, last = -9, k = 0, isNearBefore = false, okK = -1, ok = false;
+    for (let d = tt[0]; d <= Math.min(b ?? N - 1, z); d++) {
+      while (k < tt.length && tt[k] <= d) { if (tt[k] - last > 1) n++; last = tt[k]; k++; }
+      const lastT = tt[k - 1], len = lastT - tt[0];
+      if (n < 3 || len <= 63) continue;
+      if (okK !== k) { ok = minRatio(tt, k) >= ratio - 1e-9; okK = k; } // min_ratio only changes with a new touch
+      if (!ok) continue;
+      if (d === b) break; // the signal is a strong line near the price, not its break
+      const dist = up ? line(d) - bars[d].h : bars[d].l - line(d);
+      const isNear = dist >= 0 && dist <= rng[d] * nearShare;
+      if (isNear && !isNearBefore && d >= a) add(d, { key, up, kind: 'Annäherung', cls: lengthClass(len), ticks: Math.round(dist / tick) });
+      isNearBefore = isNear;
+    }
+  }
+  return byDay;
+}
+
+export function pickSignal(byDay, rng) {
+  const days = [...byDay.keys()];
+  return days.length ? days[Math.floor(rng() * days.length)] : null;
+}
+
+// LRU cache of loaded datasets with a fixed upper limit; parallel requests share one load, failures are not kept
+export function createCache({ limit, load }) {
+  const map = new Map();
+  return {
+    get(key) {
+      if (map.has(key)) { const v = map.get(key); map.delete(key); map.set(key, v); return v; }
+      const p = Promise.resolve().then(() => load(key));
+      map.set(key, p);
+      p.catch(() => { if (map.get(key) === p) map.delete(key); });
+      while (map.size > limit) map.delete(map.keys().next().value);
+      return p;
+    },
+    has: key => map.has(key),
+    delete: key => map.delete(key),
+    get size() { return map.size; },
+    keys: () => [...map.keys()],
+  };
+}
+
+// settings: one JSON entry in localStorage; unknown keys dropped, wrong types fall back to the default per key
+const SETTINGS_KEY = 'swaplines.settings';
+export function loadSettings(storage, defaults) {
+  let saved = {};
+  try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? '{}') ?? {}; } catch { saved = {}; }
+  if (typeof saved !== 'object' || Array.isArray(saved)) saved = {};
+  const out = {};
+  for (const [k, v] of Object.entries(defaults)) {
+    const s = saved[k];
+    out[k] = s !== undefined && typeof s === typeof v && Array.isArray(s) === Array.isArray(v) ? s : v;
+  }
+  return out;
+}
+export function saveSettings(storage, settings) {
+  try { storage?.setItem(SETTINGS_KEY, JSON.stringify(settings)); return true; } catch { return false; }
+}
