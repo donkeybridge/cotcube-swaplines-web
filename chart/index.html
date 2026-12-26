@@ -4,16 +4,16 @@
 <style>
   :root {
     --bg: #f5f6f7; --surface: #fcfcfb; --ink: #15171b; --ink-2: #4c5058; --ink-3: #80858e; --grid: #e3e5e8;
-    --candle: #8d939b; --supply: #eb6834; --demand: #2a78d6; --focus: #2a78d6; --bull: #1f9254; --bear: #c2362f;
+    --candle: #8d939b; --supply: #eb6834; --demand: #2a78d6; --focus: #2a78d6; --bull: #1f9254; --bear: #c2362f; --fresh: #e0b000;
     --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) { color-scheme: dark; --bg: #121315; --surface: #1a1b1d; --ink: #f2f3f4; --ink-2: #b9bdc4;
-      --ink-3: #868b93; --grid: #2a2c30; --candle: #6f757d; --supply: #d95926; --demand: #3987e5; --focus: #3987e5; --bull: #3fb871; --bear: #e5574f; }
+      --ink-3: #868b93; --grid: #2a2c30; --candle: #6f757d; --supply: #d95926; --demand: #3987e5; --focus: #3987e5; --bull: #3fb871; --bear: #e5574f; --fresh: #f2c94c; }
   }
   :root[data-theme="dark"] { color-scheme: dark; --bg: #121315; --surface: #1a1b1d; --ink: #f2f3f4; --ink-2: #b9bdc4;
-    --ink-3: #868b93; --grid: #2a2c30; --candle: #6f757d; --supply: #d95926; --demand: #3987e5; --focus: #3987e5; --bull: #3fb871; --bear: #e5574f; }
+    --ink-3: #868b93; --grid: #2a2c30; --candle: #6f757d; --supply: #d95926; --demand: #3987e5; --focus: #3987e5; --bull: #3fb871; --bear: #e5574f; --fresh: #f2c94c; }
   body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
   .wrap { max-width: 1280px; margin: 0 auto; padding-inline: 16px; padding-block: 24px 48px; display: grid; gap: 16px; }
   header { display: grid; gap: 6px; }

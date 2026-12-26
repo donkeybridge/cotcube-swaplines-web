@@ -234,3 +234,28 @@ export function groupMarkets(markets, favorites) {
   return fav.length ? [{ label: 'Favoriten', markets: fav }, ...groups] : groups;
 }
 export const toggleFavorite = (favorites, sym) => favorites.includes(sym) ? favorites.filter(s => s !== sym) : [...favorites, sym];
+
+// step the as-of day along the displayed candles: 'day' = ±1 bar; 'week' / 'month' = to the last bar of the
+// current candle (when inside it, going forward) or of the next / previous candle
+export function stepAsOf(bars, asOf, dir, unit) {
+  if (unit === 'day') return Math.max(0, Math.min(bars.length - 1, asOf + dir));
+  const c = aggregateBars(bars, unit);
+  const k = c.findIndex(x => x.i0 <= asOf && asOf <= x.i1);
+  if (dir > 0) return asOf < c[k].i1 ? c[k].i1 : (c[k + 1] ?? c[k]).i1;
+  return k > 0 ? c[k - 1].i1 : asOf;
+}
+
+// lines that changed with a step from day `from` to day `to`: valid at `to` and either not valid at `from`, or —
+// stepping forward — touched or broken in (from, to]. Returned as their state at `to`.
+export function changedLines(raw, from, to) {
+  if (from === to) return [];
+  const ix = lineIndex(raw), out = [];
+  const valid = (i, D) => ix.from[i] >= 0 && ix.from[i] <= D && !(ix.brk[i] >= 0 && ix.brk[i] < D);
+  for (let i = 0; i < raw.length; i++) {
+    if (!valid(i, to)) continue;
+    const l = raw[i];
+    const moved = to > from && (l.t.some(j => j > from && j <= to) || (l.b != null && l.b > from && l.b <= to));
+    if (!valid(i, from) || moved) out.push(snapshot(l, to));
+  }
+  return out;
+}

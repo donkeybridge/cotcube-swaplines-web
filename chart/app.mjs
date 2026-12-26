@@ -2,7 +2,7 @@
 // worker), kept in LRU caches with a fixed size, and only lines that cross the visible box are prepared and drawn.
 import {
   decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, createCache, loadSettings, saveSettings,
-  aggregateBars, detailLevel, effectiveLengths, groupMarkets, toggleFavorite, priceAt,
+  aggregateBars, detailLevel, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
 
 const DEFAULTS = {
@@ -26,6 +26,9 @@ let asOf = null, showFuture = false, pinMode = false;
 const pinned = new Set(), pendingPins = new Set();
 let hover = null, activeRow = null, mouse = null, lastVis = [], byKey = new Map();
 let signalInfo = null, marketList = [];
+// lines that changed with the last ± step (new, touched, broken); shown highlighted until the next click
+let fresh = new Set();
+const lineKeyOf = l => `${l.s}${l.d}${l.t[0]}${l.m}`;
 const sel = { l: new Set(settings.lengths), s: new Set(settings.sides), ratio: settings.ratio };
 let view = { a: 0, b: 0 };
 
@@ -209,8 +212,12 @@ function draw() {
   lastVis = vis; byKey = new Map(vis.map(l => [l.key, l]));
   const focus = hover ?? activeRow;
   const dim = focus !== null || pinned.size > 0;
-  const drawLine = (l, strong) => {
+  const drawLine = (l, strong, isFresh = false) => {
     const c = cSide[l.side], end = Math.min(l.end, lb);
+    if (isFresh) { // halo under the line
+      ctx.globalAlpha = 0.35; ctx.strokeStyle = css('--fresh'); ctx.lineWidth = 9; ctx.setLineDash([]); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(S.x(l.start), S.y(l.price(l.start))); ctx.lineTo(S.x(end), S.y(l.price(end))); ctx.stroke(); ctx.lineCap = 'butt';
+    }
     ctx.globalAlpha = !dim ? (l.cls === '5' ? 0.9 : 0.7) : strong ? 1 : 0.12;
     ctx.strokeStyle = c; ctx.lineWidth = strong ? 3 : l.cls === '5' ? 2 : 1.5; ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(S.x(l.start), S.y(l.price(l.start))); ctx.lineTo(S.x(l.det), S.y(l.price(l.det))); ctx.stroke();
@@ -227,8 +234,8 @@ function draw() {
       ctx.beginPath(); ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s); ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s); ctx.stroke();
     }
   };
-  vis.forEach(l => { if (l.key !== focus && !pinned.has(l.key)) drawLine(l, false); });
-  vis.forEach(l => { if (l.key !== focus && pinned.has(l.key)) drawLine(l, true); });
+  vis.forEach(l => { if (l.key !== focus && !pinned.has(l.key) && !fresh.has(l.key)) drawLine(l, false); });
+  vis.forEach(l => { if (l.key !== focus && (pinned.has(l.key) || fresh.has(l.key))) drawLine(l, true, fresh.has(l.key)); });
   const f = focus !== null && byKey.get(focus);
   if (f) drawLine(f, true);
   ctx.globalAlpha = 1;
@@ -254,7 +261,8 @@ function draw() {
 
   $('range').innerHTML = `Ausschnitt <b>${fmt(bars[Math.max(0, Math.ceil(view.a))].d)} – ${fmt(bars[Math.min(N - 1, Math.floor(view.b))].d)}</b>` +
     (level.unit !== 'day' ? ` · ${level.unit === 'week' ? 'Wochenkerzen' : 'Monatskerzen'}` : '');
-  $('count').innerHTML = `<b>${vis.length.toLocaleString('de-DE')}</b> Linien sichtbar`;
+  const nFresh = vis.filter(l => fresh.has(l.key)).length;
+  $('count').innerHTML = `<b>${vis.length.toLocaleString('de-DE')}</b> Linien sichtbar` + (nFresh ? ` · <b>${nFresh}</b> neu bzw. geändert` : '');
   table(vis);
 }
 
@@ -388,16 +396,22 @@ function prefetch() {
 // ---- as-of mode, random dates, signals ---------------------------------------------------------------------
 function hideFuture() { showFuture = false; $('asof-future').setAttribute('aria-pressed', false); }
 function setAsOf(i, around = settings.randomView) {
+  clearFresh();
   asOf = i;
   if (i !== null) zoomTo(i - around[0], i + around[1]); else zoomTo(0, N - 1);
   loadLines();
 }
 function stepAsOf(d) {
   if (asOf === null) return;
-  const i = Math.max(0, Math.min(N - 1, asOf + d));
+  const unit = detailLevel(view.b - view.a + 1, settings.lod).unit;
+  const i = stepTarget(bars, asOf, d, unit);
+  if (i === asOf) return;
+  fresh = new Set(changedLines(curRaw, asOf, i).map(lineKeyOf));
   view = { a: view.a + (i - asOf), b: view.b + (i - asOf) };
   asOf = i; loadLines();
 }
+// any other action ends the highlight of the last step
+const clearFresh = () => { if (fresh.size) { fresh = new Set(); tableKey = ''; } };
 async function randomSignal() {
   if (!curSet) await loadLines();
   if (!curSet) return;
@@ -425,7 +439,7 @@ $('asof-rand').addEventListener('click', () => {
   setAsOf(a + Math.floor(Math.random() * (z - a + 1)));
 });
 $('asof-off').addEventListener('click', () => setAsOf(null));
-$('asof-future').addEventListener('click', ev => { showFuture = !showFuture; ev.currentTarget.setAttribute('aria-pressed', showFuture); tableKey = ''; draw(); });
+$('asof-future').addEventListener('click', ev => { clearFresh(); showFuture = !showFuture; ev.currentTarget.setAttribute('aria-pressed', showFuture); tableKey = ''; draw(); });
 $('pin-mode').addEventListener('click', ev => { pinMode = !pinMode; ev.currentTarget.setAttribute('aria-pressed', pinMode); cv.style.cursor = pinMode ? 'pointer' : ''; });
 $('pin-clear').addEventListener('click', () => { pinned.clear(); $('pin-clear').hidden = true; highlightRows(); draw(); });
 
@@ -445,11 +459,11 @@ const toggle = (attr, set) => document.querySelectorAll(`[data-${attr}]`).forEac
   const v = b.dataset[attr];
   set.has(v) ? set.delete(v) : set.add(v);
   b.setAttribute('aria-pressed', set.has(v));
-  tableKey = ''; draw();
+  clearFresh(); tableKey = ''; draw();
 }));
 toggle('l', sel.l); toggle('s', sel.s);
-tolIn.addEventListener('input', () => { curTol = TOLS[+tolIn.value]; loadLines(); });
-document.querySelectorAll('[data-dev]').forEach(b => b.addEventListener('click', () => { curDev = b.dataset.dev; syncChips(); loadLines(); }));
+tolIn.addEventListener('input', () => { clearFresh(); curTol = TOLS[+tolIn.value]; loadLines(); });
+document.querySelectorAll('[data-dev]').forEach(b => b.addEventListener('click', () => { clearFresh(); curDev = b.dataset.dev; syncChips(); loadLines(); }));
 $('ratio').addEventListener('input', () => {
   sel.ratio = +$('ratio').value;
   $('ratio-out').textContent = sel.ratio === 0 ? 'aus' : sel.ratio.toFixed(2).replace('.', ',');
