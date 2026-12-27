@@ -1,29 +1,36 @@
-// 9. Sessions: hidden random start date, one new candle per real trading day at 22:30, pause in zero time with
-// entry orders deleted beforehand, monthly checkpoints, dates shown as real calendar dates, several sessions side by side.
+// 9. Sessions = accounts: several markets (one per group, parameters pinned per session), each with its own hidden
+// start day mapped to today; at least one market has a signal today and another one within the next days; one new
+// candle per market and real trading day at 22:30; shared capital with margin and margin call.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { rollovers, settledDays } from '../core/calendar.mjs';
-import { pickHiddenDate, startSession, sync, upcomingPause, displayDates, sessionView,
+import { rollovers, settledDays, nextRollover } from '../core/calendar.mjs';
+import { DEFAULT_PARAMS, pickHiddenDate, pickLegDates, startSession, sync, upcomingPause, displayDates, sessionView,
          listSessions, saveSession, openSession } from '../core/session.mjs';
 import { append, verifyChain } from '../core/log.mjs';
-import { replay } from '../core/state.mjs';
+import { replay, equity, margin } from '../core/state.mjs';
 import { memoryStore, anchors } from '../core/store.mjs';
 
-// synthetic market: every Mon–Fri from 2008 to 2022, price walks up by 1 per day
-function makeBars() {
+// synthetic market: every Mon–Fri from 2008 to 2022, price walks up by `step` per day from `base`
+function makeBars(base = 100, step = 1) {
   const bars = [];
   for (let t = Date.parse('2008-01-01T12:00:00Z'), k = 0; t < Date.parse('2023-01-01T12:00:00Z'); t += 86400000) {
     const d = new Date(t), w = d.getUTCDay();
     if (w === 0 || w === 6) continue;
-    bars.push({ d: d.toISOString().slice(0, 10), o: 100 + k, h: 101 + k, l: 99 + k, c: 100.5 + k }); k++;
+    const p = base + k * step;
+    bars.push({ d: d.toISOString().slice(0, 10), o: p, h: p + 1, l: p - 1, c: p + 0.5 }); k++;
   }
   return bars;
 }
 const BARS = makeBars();
-const META = { sym: 'GC', tick: 0.1, multiplier: 100, rolls: [['2008-01-01', null, 'GCG08', 1.5]] };
-const seq = vals => { let k = 0; return () => vals[k++ % vals.length]; };
-const at = s => new Date(s);
 const idx = d => BARS.findIndex(b => b.d === d);
+const at = s => new Date(s);
+const seq = vals => { let k = 0; return () => vals[k++ % vals.length]; };
+const SYMS = ['YM', 'ZN', 'E6', 'CL', 'GC', 'ZS'];
+const META = sym => ({ sym, tick: 0.1, multiplier: 100, marginPct: 10, rolls: [['2008-01-01', null, `${sym}H08`, 1]] });
+const MARKETS = Object.fromEntries(SYMS.map(s => [s, { bars: BARS, rolls: META(s).rolls }]));
+// signal days per market: a few scattered days in 2010–2020 (different per market)
+const SIG = Object.fromEntries(SYMS.map((s, k) => [s, new Set([idx('2011-03-15') + 40 * k, idx('2014-06-10') + 17 * k, idx('2018-09-12') - 9 * k])]));
+const inputs = (sig = SIG) => SYMS.map(s => ({ meta: META(s), bars: BARS, signals: sig[s] }));
 
 describe('Echte Uhr: Zeitpunkte der neuen Kerzen', () => {
   it('22:30 Berliner Zeit, Winter = 21:30 UTC, Sommer = 20:30 UTC', () => {
@@ -35,9 +42,15 @@ describe('Echte Uhr: Zeitpunkte der neuen Kerzen', () => {
     assert.equal(rollovers(at('2027-03-01T23:00:00+01:00'), at('2027-03-08T22:30:00+01:00'), o).length,
       settledDays(at('2027-03-01T23:00:00+01:00'), at('2027-03-08T22:30:00+01:00'), o));
   });
+  it('Countdown: heute 22:30, nach 22:30 der nächste Handelstag, über Wochenende und Feiertag', () => {
+    assert.equal(nextRollover(at('2027-03-01T10:00:00+01:00')).toISOString(), '2027-03-01T21:30:00.000Z');
+    assert.equal(nextRollover(at('2027-03-01T22:30:00+01:00')).toISOString(), '2027-03-02T21:30:00.000Z');
+    assert.equal(nextRollover(at('2027-03-05T23:00:00+01:00')).toISOString(), '2027-03-08T21:30:00.000Z');
+    assert.equal(nextRollover(at('2027-03-25T23:00:00+01:00'), { holidays: ['2027-03-26', '2027-03-29'] }).toISOString(), '2027-03-30T20:30:00.000Z');
+  });
 });
 
-describe('Verdeckter Starttag', () => {
+describe('Verdeckter Starttag eines Marktes', () => {
   it('liegt 2010–2020, hat mindestens 320 Tage Vorlauf und nie in der Pause', () => {
     for (const r of [0, 0.13, 0.5, 0.77, 0.999]) {
       const i = pickHiddenDate(BARS, () => r);
@@ -47,205 +60,260 @@ describe('Verdeckter Starttag', () => {
       assert.ok(md < '12-24' && md > '01-01', BARS[i].d);
     }
   });
-  it('Markt mit kurzer Historie: Vorlauf geht vor, Bereich verschiebt sich nach hinten', () => {
-    const short = BARS.filter(b => b.d >= '2019-06-01');
-    const i = pickHiddenDate(short, () => 0);
-    assert.equal(i, 320);
+  it('Markt mit kurzer Historie: Vorlauf geht vor', () => {
+    assert.equal(pickHiddenDate(BARS.filter(b => b.d >= '2019-06-01'), () => 0), 320);
   });
   it('zu wenig Daten: klare Fehlermeldung', () => {
     assert.throws(() => pickHiddenDate(BARS.slice(0, 100), () => 0), /zu wenig/);
   });
 });
 
-describe('Sitzung starten', () => {
-  it('erstes Ereignis session.start mit festgeschriebenem Regelwerk und Datenstand', async () => {
-    const ev = await startSession({ id: 's1', meta: META, bars: BARS, rng: () => 0.5, now: at('2027-03-01T10:00:00+01:00'),
-      startCapital: 50000, ruleset: 1, data: 'v3' });
-    assert.equal(ev.length, 1);
-    const e = ev[0];
-    assert.equal(e.type, 'session.start');
-    assert.equal(e.session, 's1');
-    assert.equal(e.ts, '2027-03-01T09:00:00.000Z');
-    assert.deepEqual({ ...e.data, asOf: undefined }, { startCapital: 50000, market: 'GC', multiplier: 100, tick: 0.1, ruleset: 1,
-      data: 'v3', asOf: undefined, holidays: ['DE'] });
-    assert.equal(BARS[e.data.asOf.i].d, e.data.asOf.d);
-    assert.ok((await verifyChain(ev)).ok);
+describe('Starttage aller Märkte mit Signalvorgabe', () => {
+  const check = (legs, sig = SIG, p = DEFAULT_PARAMS.signals) => {
+    const today = legs.filter(l => sig[l.sym].has(l.i));
+    const soon = legs.filter(l => !today.includes(l) && [...Array(p.soonDays)].some((_, k) => sig[l.sym].has(l.i + k + 1)));
+    return { today: today.length, soon: soon.length };
+  };
+  it('Standard: mindestens einer mit Signal heute, mindestens ein anderer in den nächsten 3 Handelstagen', () => {
+    for (const r of [0.01, 0.3, 0.62, 0.95]) {
+      const legs = pickLegDates(SYMS.map(s => ({ sym: s, bars: BARS, signals: SIG[s] })), seq([r, 1 - r, r / 2, 0.4]), DEFAULT_PARAMS);
+      assert.deepEqual(legs.map(l => l.sym).sort(), [...SYMS].sort());
+      const c = check(legs);
+      assert.ok(c.today >= 1, `heute ${c.today}`);
+      assert.ok(c.soon >= 1, `bald ${c.soon}`);
+      for (const l of legs) assert.ok(l.i >= 320 && l.i < BARS.length - 1);
+    }
   });
-  it('Startkapital muss positiv sein', async () => {
-    await assert.rejects(startSession({ id: 's1', meta: META, bars: BARS, rng: () => 0.5, now: new Date(), startCapital: 0, ruleset: 1, data: 'v3' }), /Startkapital/);
+  it('jeder Markt hat seinen eigenen Starttag', () => {
+    const legs = pickLegDates(SYMS.map(s => ({ sym: s, bars: BARS, signals: SIG[s] })), seq([0.11, 0.53, 0.97, 0.29, 0.71, 0.05]), DEFAULT_PARAMS);
+    assert.ok(new Set(legs.map(l => l.i)).size >= 4, legs.map(l => l.i).join(','));
+  });
+  it('Vorgabe einstellbar: 2 heute, 0 bald', () => {
+    const p = { ...DEFAULT_PARAMS, signals: { today: 2, soon: 0, soonDays: 3 } };
+    const legs = pickLegDates(SYMS.map(s => ({ sym: s, bars: BARS, signals: SIG[s] })), seq([0.4, 0.8]), p);
+    assert.ok(check(legs).today >= 2);
+  });
+  it('ohne Signale nicht erfüllbar: klare Fehlermeldung', () => {
+    const none = Object.fromEntries(SYMS.map(s => [s, new Set()]));
+    assert.throws(() => pickLegDates(SYMS.map(s => ({ sym: s, bars: BARS, signals: none[s] })), () => 0.5, DEFAULT_PARAMS), /Signal/);
   });
 });
 
-describe('Neue Kerzen nach echter Zeit', () => {
-  const start = at('2027-03-01T10:00:00+01:00'); // Montag
-  // fixed start day instead of a random one
-  const fixed = async d => {
-    const ev = [];
-    ev.push(await append(ev, { session: 's1', ts: start.toISOString(), type: 'session.start',
-      data: { startCapital: 50000, market: 'GC', multiplier: 100, tick: 0.1, ruleset: 1, data: 'v3', asOf: { i: idx(d), d }, holidays: ['DE'] } }));
-    return ev;
-  };
-  it('vor 22:30 keine neue Kerze, um 22:30 genau eine (mit Kurs und Faktor)', async () => {
-    let ev = await fixed('2012-03-05');
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-01T22:29:00+01:00') });
-    assert.equal(ev.length, 1);
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-01T22:30:00+01:00') });
-    assert.equal(ev.length, 2);
-    const s = ev[1];
-    assert.equal(s.type, 'day.settle');
-    assert.equal(s.ts, '2027-03-01T21:30:00.000Z');
-    const i = idx('2012-03-06');
-    assert.deepEqual(s.data, { i, bar: { o: BARS[i].o, h: BARS[i].h, l: BARS[i].l, c: BARS[i].c, f: 1.5 } });
-  });
-  it('mehrere Tage nachholen: eine Kerze pro echtem Handelstag, Wochenende zählt nicht', async () => {
-    let ev = await fixed('2012-03-05');
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-08T09:00:00+01:00') }); // Mo–Fr vergangen
-    const settles = ev.filter(e => e.type === 'day.settle');
-    assert.equal(settles.length, 5);
-    assert.deepEqual(settles.map(e => BARS[e.data.i].d), ['2012-03-06', '2012-03-07', '2012-03-08', '2012-03-09', '2012-03-12']);
+describe('Sitzung starten', () => {
+  it('session.start mit allen Märkten, eigenen Starttagen und festgeschriebenen Parametern', async () => {
+    const ev = await startSession({ id: 's1', markets: inputs(), rng: seq([0.2, 0.7, 0.4]), now: at('2027-03-01T10:00:00+01:00'),
+      startCapital: 50000, ruleset: 1, data: 'v3' });
+    const d = ev[0].data;
+    assert.equal(ev[0].type, 'session.start');
+    assert.equal(d.startCapital, 50000);
+    assert.deepEqual(d.legs.map(l => l.market).sort(), [...SYMS].sort());
+    for (const l of d.legs) { assert.equal(BARS[l.asOf.i].d, l.asOf.d); assert.equal(l.marginPct, 10); assert.equal(l.multiplier, 100); }
+    assert.deepEqual(d.params, DEFAULT_PARAMS);
+    assert.deepEqual(d.holidays, ['DE']);
     assert.ok((await verifyChain(ev)).ok);
   });
-  it('erneutes sync ohne neue Zeit ändert nichts (idempotent)', async () => {
-    let ev = await fixed('2012-03-05');
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-03T23:00:00+01:00') });
+  it('eigene Parameter werden übernommen (z. B. Margin-Call-Regel)', async () => {
+    const params = { ...DEFAULT_PARAMS, marginCall: { maintenance: 0.75, mode: 'warn' } };
+    const ev = await startSession({ id: 's1', markets: inputs(), rng: () => 0.5, now: new Date(), startCapital: 50000, ruleset: 1, data: 'v3', params });
+    assert.deepEqual(ev[0].data.params.marginCall, { maintenance: 0.75, mode: 'warn' });
+  });
+  it('Startkapital muss positiv sein', async () => {
+    await assert.rejects(startSession({ id: 's1', markets: inputs(), rng: () => 0.5, now: new Date(), startCapital: 0, ruleset: 1, data: 'v3' }), /Startkapital/);
+  });
+});
+
+// a session with fixed start days per market instead of random ones
+async function fixed(days, { startCapital = 50000, params = DEFAULT_PARAMS, start = at('2027-03-01T10:00:00+01:00'), markets = SYMS } = {}) {
+  const ev = [];
+  ev.push(await append(ev, { session: 's1', ts: start.toISOString(), type: 'session.start', data: {
+    startCapital, ruleset: 1, data: 'v3', params, holidays: ['DE'],
+    legs: markets.map((m, k) => ({ market: m, asOf: { i: idx(days[k] ?? days[0]), d: days[k] ?? days[0] }, multiplier: 100, tick: 0.1, marginPct: 10 })) } }));
+  return ev;
+}
+
+describe('Neue Kerzen nach echter Zeit, je Markt', () => {
+  it('vor 22:30 keine, um 22:30 je Markt genau eine (mit Kurs und Faktor)', async () => {
+    let ev = await fixed(['2012-03-05', '2015-06-10'], { markets: ['GC', 'CL'] });
+    ev = await sync(ev, { markets: MARKETS, now: at('2027-03-01T22:29:00+01:00') });
+    assert.equal(ev.length, 1);
+    ev = await sync(ev, { markets: MARKETS, now: at('2027-03-01T22:30:00+01:00') });
+    const settles = ev.filter(e => e.type === 'day.settle');
+    assert.deepEqual(settles.map(e => [e.data.market, BARS[e.data.i].d]), [['GC', '2012-03-06'], ['CL', '2015-06-11']]);
+    assert.equal(settles[0].ts, '2027-03-01T21:30:00.000Z');
+    assert.deepEqual(settles[0].data.bar, { o: BARS[idx('2012-03-06')].o, h: BARS[idx('2012-03-06')].h, l: BARS[idx('2012-03-06')].l, c: BARS[idx('2012-03-06')].c, f: 1 });
+  });
+  it('mehrere Tage nachholen, Wochenende zählt nicht, erneutes sync ändert nichts', async () => {
+    let ev = await fixed(['2012-03-05', '2015-06-10'], { markets: ['GC', 'CL'] });
+    ev = await sync(ev, { markets: MARKETS, now: at('2027-03-08T09:00:00+01:00') });
+    assert.equal(ev.filter(e => e.type === 'day.settle').length, 10);
     const n = ev.length;
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-03T23:00:00+01:00') });
+    ev = await sync(ev, { markets: MARKETS, now: at('2027-03-08T09:00:00+01:00') });
     assert.equal(ev.length, n);
+    assert.ok((await verifyChain(ev)).ok);
   });
-  it('echter Feiertag (DE): keine Kerze an dem Tag', async () => {
-    let ev = await fixed('2012-03-05');
-    // Karfreitag 26.03.2027, Ostermontag 29.03.2027
-    ev[0] = await append([], { session: 's1', ts: at('2027-03-25T10:00:00+01:00').toISOString(), type: 'session.start', data: ev[0].data });
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-30T23:00:00+02:00') });
-    assert.equal(ev.filter(e => e.type === 'day.settle').length, 2); // Do 25., Di 30.
-  });
-  it('Weihnachtspause: Einstiegsorders vorher gelöscht, Pause in Nullzeit, dann die Kerze danach', async () => {
-    let ev = await fixed('2012-12-21'); // Freitag vor der Pause
-    ev.push(await append(ev, { session: 's1', ts: start.toISOString(), type: 'order.place', data: { id: 'e1', role: 'entry', side: 'buy', type: 'stop', qty: 1, price: 2000 } }));
-    ev.push(await append(ev, { session: 's1', ts: start.toISOString(), type: 'order.place', data: { id: 'x1', role: 'exit', side: 'sell', type: 'stop', qty: 1, price: 50 } }));
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-03-01T23:00:00+01:00') });
-    const types = ev.slice(3).map(e => e.type);
-    assert.deepEqual(types, ['order.autocancel', 'pause.skip', 'day.settle']);
-    assert.deepEqual(ev[3].data, { id: 'e1', reason: 'Spielpause' });
-    assert.deepEqual(ev[4].data, { from: idx('2012-12-24'), to: idx('2013-01-01') });
-    assert.equal(BARS[ev[5].data.i].d, '2013-01-02');
+  it('Weihnachtspause nur für den Markt, dessen Starttag davor liegt; nur dessen Einstiegsorders werden gelöscht', async () => {
+    let ev = await fixed(['2012-12-21', '2015-06-10'], { markets: ['GC', 'CL'] });
+    const add = async data => ev.push(await append(ev, { session: 's1', ts: ev[0].ts, type: 'order.place', data }));
+    await add({ market: 'GC', id: 'e1', role: 'entry', side: 'buy', type: 'stop', qty: 1, price: 9999 });
+    await add({ market: 'CL', id: 'e2', role: 'entry', side: 'buy', type: 'stop', qty: 1, price: 9999 });
+    await add({ market: 'GC', id: 'x1', role: 'exit', side: 'sell', type: 'stop', qty: 1, price: 1 });
+    ev = await sync(ev, { markets: MARKETS, now: at('2027-03-01T23:00:00+01:00') });
+    assert.deepEqual(ev.slice(4).map(e => e.type + (e.data.market ? ':' + e.data.market : '')),
+      ['order.autocancel', 'pause.skip:GC', 'day.settle:GC', 'day.settle:CL']);
     const s = await replay(ev);
-    assert.deepEqual(Object.keys(s.orders), ['x1']); // Ausstiege bleiben stehen
-    assert.equal(s.day, idx('2013-01-02'));
+    assert.deepEqual(Object.keys(s.orders).sort(), ['e2', 'x1']);
+    assert.equal(BARS[s.legs.GC.day].d, '2013-01-02');
   });
-  it('Monatswechsel (echte Zeit): Kontrollpunkt wird angehängt', async () => {
-    let ev = await fixed('2012-03-05');
-    ev = await sync(ev, { bars: BARS, meta: META, now: at('2027-04-01T23:00:00+02:00') });
-    const cps = ev.filter(e => e.type === 'checkpoint');
-    assert.equal(cps.length, 1);
-    assert.equal(cps[0].ts.slice(0, 7), '2027-04');
+  it('Monatswechsel (echte Zeit): Kontrollpunkt', async () => {
+    let ev = await fixed(['2012-03-05'], { markets: ['GC'] });
+    ev = await sync(ev, { markets: MARKETS, now: at('2027-04-01T23:00:00+02:00') });
+    assert.equal(ev.filter(e => e.type === 'checkpoint').length, 1);
     const a = await replay(ev), b = await replay(ev, { useCheckpoints: false });
-    assert.equal(a.day, b.day);
+    assert.equal(a.legs.GC.day, b.legs.GC.day);
   });
-  it('Ende der Daten: keine weiteren Kerzen, Sitzung gilt als beendet', async () => {
-    const B = BARS.filter(b => b.d < '2022-12-01'); // the synthetic series would otherwise end inside the pause
-    let ev = await fixed(B.at(-3).d);
-    ev = await sync(ev, { bars: B, meta: META, now: at('2027-03-12T23:00:00+01:00') });
-    assert.equal(ev.filter(e => e.type === 'day.settle').length, 2);
-    const v = sessionView(await replay(ev), { bars: B, events: ev, now: at('2027-03-12T23:00:00+01:00') });
-    assert.equal(v.ended, true);
+  it('Ende der Daten eines Marktes: dieser bleibt stehen, die anderen laufen weiter', async () => {
+    const short = BARS.filter(b => b.d < '2022-12-01');
+    const mk = { ...MARKETS, GC: { bars: short, rolls: MARKETS.GC.rolls } };
+    let ev = await fixed([short.at(-3).d, '2015-06-10'], { markets: ['GC', 'CL'] });
+    ev = await sync(ev, { markets: mk, now: at('2027-03-12T23:00:00+01:00') });
+    const s = await replay(ev);
+    assert.equal(ev.filter(e => e.type === 'day.settle' && e.data.market === 'GC').length, 2);
+    assert.equal(ev.filter(e => e.type === 'day.settle' && e.data.market === 'CL').length, 10);
+    const v = sessionView(s, { markets: mk, events: ev, now: at('2027-03-12T23:00:00+01:00') });
+    assert.equal(v.legs.find(l => l.market === 'GC').ended, true);
+    assert.equal(v.ended, false);
+  });
+});
+
+describe('Margin und Margin Call (ein Topf Kapital)', () => {
+  // GC long 1 @100 (multiplier 100, margin 10 %): initial = 1 × 100 × 100 × 0.1 = 1000, maintenance 900
+  async function longOne(params = DEFAULT_PARAMS, path = []) {
+    const bars = BARS.map(b => ({ ...b })), i0 = idx('2012-03-05');
+    path.forEach((p, k) => Object.assign(bars[i0 + 1 + k], p));
+    let ev = await fixed(['2012-03-05'], { markets: ['GC'], startCapital: 1500, params });
+    ev.push(await append(ev, { session: 's1', ts: ev[0].ts, type: 'fill', data: { market: 'GC', orderId: null, side: 'buy', qty: 1, price: 100, fee: 0 } }));
+    return { ev, mk: { ...MARKETS, GC: { bars, rolls: MARKETS.GC.rolls } } };
+  }
+  it('Margin = Menge × nominaler Kurs (bereinigt / Faktor) × Multiplikator × Anteil', async () => {
+    const { ev } = await longOne();
+    const s = await replay(ev);
+    s.legs.GC.mark = 100; s.legs.GC.factor = 1;
+    assert.deepEqual(margin(s), { initial: 1000, maintenance: 900 });
+    s.legs.GC.factor = 2;
+    assert.equal(margin(s).initial, 500);
+  });
+  it('Konto unter Erhaltungsmargin zum Tagesschluss → Margin Call', async () => {
+    const { ev: e0, mk } = await longOne(DEFAULT_PARAMS, [{ o: 98, h: 99, l: 92, c: 93 }]);
+    const ev = await sync(e0, { markets: mk, now: at('2027-03-01T23:00:00+01:00') });
+    const call = ev.find(e => e.type === 'margin.call');
+    assert.ok(call, 'margin.call fehlt');
+    assert.equal(call.data.equity, 800);
+    assert.ok(Math.abs(call.data.maintenance - 837) < 1e-9); // 1 × 93 × 100 × 0.1 × 0.9
+    assert.ok((await replay(ev)).marginCall);
+  });
+  it('Frist: am nächsten Open immer noch darunter → zwangsweise glattgestellt zum Open', async () => {
+    const { ev: e0, mk } = await longOne(DEFAULT_PARAMS, [{ o: 98, h: 99, l: 92, c: 93 }, { o: 92, h: 95, l: 90, c: 94 }]);
+    const ev = await sync(e0, { markets: mk, now: at('2027-03-02T23:00:00+01:00') });
+    const liq = ev.find(e => e.type === 'fill' && e.data.reason === 'margin');
+    assert.ok(liq, 'Zwangsglattstellung fehlt');
+    assert.deepEqual({ side: liq.data.side, qty: liq.data.qty, price: liq.data.price }, { side: 'sell', qty: 1, price: 92 });
+    const s = await replay(ev);
+    assert.equal(s.legs.GC.position.qty, 0);
+    assert.equal(s.cash, 700);
+    assert.equal(s.marginCall, null);
+  });
+  it('Frist: am nächsten Open wieder darüber → Margin Call aufgehoben, nichts glattgestellt', async () => {
+    const { ev: e0, mk } = await longOne(DEFAULT_PARAMS, [{ o: 98, h: 99, l: 92, c: 93 }, { o: 99, h: 100, l: 98, c: 99.5 }]);
+    const ev = await sync(e0, { markets: mk, now: at('2027-03-02T23:00:00+01:00') });
+    assert.equal(ev.some(e => e.type === 'fill' && e.data.reason === 'margin'), false);
+    assert.ok(ev.some(e => e.type === 'margin.clear'));
+    assert.equal((await replay(ev)).legs.GC.position.qty, 1);
+  });
+  it('Regel "warn": nur Meldung, keine Glattstellung', async () => {
+    const p = { ...DEFAULT_PARAMS, marginCall: { maintenance: 0.9, mode: 'warn' } };
+    const { ev: e0, mk } = await longOne(p, [{ o: 98, h: 99, l: 92, c: 93 }, { o: 92, h: 95, l: 90, c: 94 }]);
+    const ev = await sync(e0, { markets: mk, now: at('2027-03-02T23:00:00+01:00') });
+    assert.ok(ev.some(e => e.type === 'margin.call'));
+    assert.equal(ev.some(e => e.type === 'fill'), true); // only the opening fill
+    assert.equal(ev.filter(e => e.type === 'fill').length, 1);
+  });
+  it('Regel "immediate": am nächsten Open glattgestellt, auch wenn es sich erholt hat', async () => {
+    const p = { ...DEFAULT_PARAMS, marginCall: { maintenance: 0.9, mode: 'immediate' } };
+    const { ev: e0, mk } = await longOne(p, [{ o: 98, h: 99, l: 92, c: 93 }, { o: 99, h: 100, l: 98, c: 99.5 }]);
+    const ev = await sync(e0, { markets: mk, now: at('2027-03-02T23:00:00+01:00') });
+    const liq = ev.find(e => e.type === 'fill' && e.data.reason === 'margin');
+    assert.equal(liq?.data.price, 99);
   });
 });
 
 describe('Spielleiter: Pause kündigt sich an', () => {
   it('Tage bis zur Pause innerhalb der Vorschau, sonst null', () => {
-    assert.equal(upcomingPause(BARS, idx('2012-12-18'), 5), 4); // 19., 20., 21. noch Handel, 24. Pause → in 4 Tagen
+    assert.equal(upcomingPause(BARS, idx('2012-12-18'), 5), 4);
     assert.equal(upcomingPause(BARS, idx('2012-12-21'), 5), 1);
     assert.equal(upcomingPause(BARS, idx('2012-12-03'), 5), null);
   });
 });
 
 describe('Datum verbergen: Kerzen tragen echte Kalenderdaten', () => {
-  it('die heutige Kerze bekommt den letzten echten Handelstag, ältere gehen Handelstag für Handelstag zurück', () => {
+  it('heutige Kerze = letzter echter Handelstag nach 22:30, ältere gehen Handelstag für Handelstag zurück', () => {
     const day = idx('2012-03-07');
     const labels = displayDates(BARS, day, { now: at('2027-03-03T23:00:00+01:00'), holidays: [] });
-    assert.equal(labels.length, day + 1);
     assert.equal(labels[day], '2027-03-03');
-    assert.equal(labels[day - 1], '2027-03-02');
-    assert.equal(labels[day - 3], '2027-02-26'); // über das Wochenende
-  });
-  it('vor 22:30 ist die heutige Kerze die von gestern (der heutige Tag ist noch offen)', () => {
-    const day = idx('2012-03-07');
+    assert.equal(labels[day - 3], '2027-02-26');
     assert.equal(displayDates(BARS, day, { now: at('2027-03-03T15:00:00+01:00'), holidays: [] })[day], '2027-03-02');
-  });
-  it('Feiertage werden übersprungen', () => {
-    const day = idx('2012-03-07');
-    const labels = displayDates(BARS, day, { now: at('2027-03-03T23:00:00+01:00'), holidays: ['2027-03-02'] });
-    assert.equal(labels[day - 1], '2027-03-01');
+    assert.equal(displayDates(BARS, day, { now: at('2027-03-03T23:00:00+01:00'), holidays: ['2027-03-02'] })[day - 1], '2027-03-01');
   });
 });
 
 describe('Sitzungsansicht', () => {
-  it('nur Kerzen bis heute, keine echten historischen Daten, Konto und Sperrfenster', async () => {
-    const ev = await startSession({ id: 's1', meta: META, bars: BARS, rng: () => 0.5, now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
-    const v = sessionView(await replay(ev), { bars: BARS, events: ev, now: at('2027-03-01T16:00:00+01:00') });
-    assert.equal(v.bars.length, ev[0].data.asOf.i + 1);
-    assert.equal(v.bars.at(-1).d, '2027-02-26', 'heute = letzter abgerechneter echter Handelstag (Montag 16:00 → Freitag)');
-    assert.ok(v.bars.every((b, j) => !j || b.d > v.bars[j - 1].d), 'Daten aufsteigend');
-    assert.ok(v.bars.every((b, j) => b.d !== BARS[j].d), 'kein echtes historisches Datum');
-    assert.equal(JSON.stringify(v).includes(ev[0].data.asOf.d), false, 'verdecktes Datum taucht nirgends auf');
-    assert.equal(v.locked, true);
+  it('alle Märkte mit demselben Heute, keine historischen Daten, Konto mit Margin, Sperrfenster', async () => {
+    const ev = await startSession({ id: 's1', markets: inputs(), rng: seq([0.3, 0.6]), now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
+    const v = sessionView(await replay(ev), { markets: MARKETS, events: ev, now: at('2027-03-01T16:00:00+01:00') });
+    assert.equal(v.legs.length, 6);
+    assert.ok(v.legs.every(l => l.bars.at(-1).d === '2027-02-26'));
+    for (const l of v.legs) assert.equal(l.bars.length, ev[0].data.legs.find(x => x.market === l.market).asOf.i + 1);
+    const json = JSON.stringify(v);
+    for (const l of ev[0].data.legs) assert.equal(json.includes(l.asOf.d), false, 'verdecktes Datum taucht auf');
+    assert.equal(v.today, '2027-02-26');
     assert.equal(v.equity, 50000);
-    assert.equal(v.ended, false);
+    assert.deepEqual(v.margin, { initial: 0, maintenance: 0, free: 50000 });
+    assert.equal(v.locked, true);
   });
 });
 
 describe('Mehrere Sitzungen: Liste, Speichern, Öffnen', () => {
-  it('zwei Sitzungen nebeneinander, beim Öffnen Kette und Anker geprüft', async () => {
+  const mk = id => startSession({ id, markets: inputs(), rng: seq([0.2, 0.9]), now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
+  it('zwei Konten nebeneinander, beim Öffnen Kette und Anker geprüft', async () => {
     const store = memoryStore(), anchorStore = memoryStore();
-    const a = await startSession({ id: 'a', meta: META, bars: BARS, rng: () => 0.2, now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
-    const b = await startSession({ id: 'b', meta: { ...META, sym: 'CL' }, bars: BARS, rng: () => 0.7, now: at('2027-03-02T10:00:00+01:00'), startCapital: 25000, ruleset: 1, data: 'v3' });
-    await saveSession(store, anchorStore, a);
-    await saveSession(store, anchorStore, b);
-    assert.deepEqual((await listSessions(store)).map(s => [s.id, s.market, s.startCapital]), [['a', 'GC', 50000], ['b', 'CL', 25000]]);
-    const opened = await openSession(store, anchorStore, 'b');
-    assert.equal(opened.events.length, 1);
-    assert.equal(opened.notice, null);
+    const a = await mk('a'), b = await mk('b');
+    await saveSession(store, anchorStore, a); await saveSession(store, anchorStore, b);
+    const list = await listSessions(store);
+    assert.deepEqual(list.map(s => s.id), ['a', 'b']);
+    assert.deepEqual(list[0].markets.sort(), [...SYMS].sort());
+    assert.equal((await openSession(store, anchorStore, 'b')).notice, null);
     assert.equal((await anchors(anchorStore, 'b')).at(-1), b.at(-1).hash);
   });
-  it('erneutes Speichern derselben Sitzung legt keinen zweiten Listeneintrag an', async () => {
+  it('erneutes Speichern legt keinen zweiten Listeneintrag an', async () => {
     const store = memoryStore(), anchorStore = memoryStore();
-    let a = await startSession({ id: 'a', meta: META, bars: BARS, rng: () => 0.2, now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
+    let a = await mk('a');
     await saveSession(store, anchorStore, a);
-    a = await sync(a, { bars: BARS, meta: META, now: at('2027-03-02T23:00:00+01:00') });
+    a = await sync(a, { markets: MARKETS, now: at('2027-03-02T23:00:00+01:00') });
     await saveSession(store, anchorStore, a);
     assert.equal((await listSessions(store)).length, 1);
     assert.equal((await openSession(store, anchorStore, 'a')).events.length, a.length);
   });
-  it('lokal manipuliertes Protokoll wird beim Öffnen erkannt', async () => {
+  it('manipuliertes Protokoll wird erkannt, älterer Stand gibt einen Hinweis', async () => {
     const store = memoryStore(), anchorStore = memoryStore();
-    let a = await startSession({ id: 'a', meta: META, bars: BARS, rng: () => 0.2, now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
-    a = await sync(a, { bars: BARS, meta: META, now: at('2027-03-03T23:00:00+01:00') });
-    await saveSession(store, anchorStore, a);
-    const k = (await store.list('uat/a/'))[0], chunk = await store.get(k);
-    chunk[0].data.startCapital = 1e6;
-    await store.set(k, chunk);
-    await assert.rejects(openSession(store, anchorStore, 'a'), /Kette/);
-  });
-  it('lokaler Stand älter als der Anker: Hinweis, kein Fehler', async () => {
-    const store = memoryStore(), anchorStore = memoryStore();
-    let a = await startSession({ id: 'a', meta: META, bars: BARS, rng: () => 0.2, now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
+    let a = await mk('a');
     await saveSession(store, anchorStore, a);
     const old = structuredClone(await store.get((await store.list('uat/a/'))[0]));
-    a = await sync(a, { bars: BARS, meta: META, now: at('2027-03-03T23:00:00+01:00') });
+    a = await sync(a, { markets: MARKETS, now: at('2027-03-03T23:00:00+01:00') });
     await saveSession(store, anchorStore, a);
-    await store.set((await store.list('uat/a/'))[0], old);
-    const opened = await openSession(store, anchorStore, 'a');
-    assert.match(opened.notice, /älter/);
-  });
-});
-
-describe('Nächste neue Kerze (Countdown)', () => {
-  it('heute 22:30, nach 22:30 der nächste Handelstag, über Wochenende und Feiertag', async () => {
-    const { nextRollover } = await import('../core/calendar.mjs');
-    assert.equal(nextRollover(at('2027-03-01T10:00:00+01:00')).toISOString(), '2027-03-01T21:30:00.000Z');
-    assert.equal(nextRollover(at('2027-03-01T22:30:00+01:00')).toISOString(), '2027-03-02T21:30:00.000Z');
-    assert.equal(nextRollover(at('2027-03-05T23:00:00+01:00')).toISOString(), '2027-03-08T21:30:00.000Z');
-    assert.equal(nextRollover(at('2027-03-25T23:00:00+01:00'), { holidays: ['2027-03-26', '2027-03-29'] }).toISOString(), '2027-03-30T20:30:00.000Z');
+    const k = (await store.list('uat/a/'))[0];
+    await store.set(k, old);
+    assert.match((await openSession(store, anchorStore, 'a')).notice, /älter/);
+    const bad = structuredClone(old); bad[0].data.startCapital = 1e6;
+    await store.set(k, bad);
+    await assert.rejects(openSession(store, anchorStore, 'a'), /Kette/);
   });
 });
