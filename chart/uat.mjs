@@ -381,7 +381,7 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set()) {
   const segs = [];
   if (raw) {
     const sel = { l: new Set(rules.lengths), s: new Set(rules.sides), ratio: rules.ratio };
-    for (const l of linesInView(raw, { asOf: day, N, sel, view: { a, b: last }, lastBar: last })) {
+    for (const l of linesInView(raw, { asOf: day, N, sel, view: { a, b: last }, lastBar: last, y0: lo, y1: hi })) {
       const s = Math.max(l.t[0], a), e = l.b != null && l.b <= day ? l.b : last, p = j => priceAt(l, j);
       // straight for linear lines, short segments for log lines (curves on the price axis)
       const path = (j0, j1) => { g.beginPath(); g.moveTo(X(j0), Y(p(j0))); const n = l.log ? Math.max(1, Math.ceil(Math.abs(X(j1) - X(j0)) / 6)) : 1;
