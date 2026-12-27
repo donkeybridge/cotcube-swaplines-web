@@ -8,6 +8,7 @@ import { apply, replay, equity, margin, checkpointDue, checkpointEvent } from '.
 import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, prevTradingDay } from './calendar.mjs';
 import { holidays as holidaysOf } from './holidays.mjs';
 import { saveEvents, loadEvents, setAnchor, anchors } from './store.mjs';
+import { upcast } from './migrate.mjs';
 
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
 
@@ -86,14 +87,15 @@ export async function startSession({ id, markets, rng, now, startCapital, rulese
 // immediate: liquidate, warn: only lifted once the close is back above), and a new margin call is raised when the
 // close is below maintenance. A checkpoint is appended at each new real month.
 export async function sync(events, { markets, now }) {
-  const start = events[0], session = start.session, legs = start.data.legs ?? [];
+  const start = upcast(events[0]), session = start.session, legs = start.data.legs; // older logs: lifted to v3
   const hs = realHolidays(start.data.holidays, start.ts, now);
   const times = rollovers(new Date(start.ts), now, { holidays: hs });
   const ev = [...events];
   let s = await replay(ev);
   const add = async (ts, type, data) => { const e = await append(ev, { session, ts, type, data }); ev.push(e); s = apply(s, e); };
   const mode = s.params?.marginCall?.mode ?? 'deadline';
-  const done = Math.max(0, ...legs.map(l => ev.filter(e => e.type === 'day.settle' && e.data.market === l.market).length));
+  const settled = m => ev.filter(e => e.type === 'day.settle' && (e.data.market ?? legs[0].market) === m).length;
+  const done = Math.max(0, ...legs.map(l => settled(l.market)));
   for (let k = done; k < times.length; k++) {
     const ts = times[k].toISOString(), pending = s.marginCall, opens = {};
     for (const l of legs) {
@@ -142,8 +144,8 @@ export function displayDates(bars, day, { now, holidays = [] }) {
 
 // what the session screen shows: per market the bars up to today with real dates; the account with margin
 export function sessionView(state, { markets, events, now }) {
-  const start = events[0], hs = realHolidays(start.data.holidays, start.ts, now);
-  const legs = (start.data.legs ?? []).map(l => {
+  const start = upcast(events[0]), hs = realHolidays(start.data.holidays, start.ts, now);
+  const legs = start.data.legs.map(l => {
     const bars = markets[l.market].bars, leg = state.legs[l.market], labels = displayDates(bars, leg.day, { now, holidays: hs });
     return { market: l.market, position: { ...leg.position }, pauseIn: upcomingPause(bars, leg.day),
       ended: advanceHistoric(bars, leg.day, 1).i === leg.day,
@@ -165,13 +167,12 @@ export async function listSessions(store) {
 
 // write the events into their month chunks, move the anchor to the last hash, keep the list entry
 export async function saveSession(store, anchorStore, events) {
-  const start = events[0], id = start.session;
+  const start = upcast(events[0]), id = start.session;
   await saveEvents(store, events);
   await setAnchor(anchorStore, id, events.at(-1).hash);
   const list = (await store.get('sessions')) ?? [];
   if (!list.some(x => x.id === id)) {
-    const markets = start.data.legs ? start.data.legs.map(l => l.market) : [start.data.market];
-    list.push({ id, markets, startCapital: start.data.startCapital, startedAt: start.ts });
+    list.push({ id, markets: start.data.legs.map(l => l.market), startCapital: start.data.startCapital, startedAt: start.ts });
     await store.set('sessions', list);
   }
 }

@@ -317,3 +317,17 @@ describe('Mehrere Sitzungen: Liste, Speichern, Öffnen', () => {
     await assert.rejects(openSession(store, anchorStore, 'a'), /Kette/);
   });
 });
+
+describe('Alte Sitzung aus der Einzelmarkt-Zeit (Schema v2)', () => {
+  it('lässt sich weiterführen: neue Kerzen für ihren einen Markt, Ansicht mit einem Bein', async () => {
+    const { readFileSync } = await import('node:fs');
+    const fx = JSON.parse(readFileSync(new URL('./fixtures/log_v2.json', import.meta.url), 'utf8'));
+    const mk = { GC: { bars: makeBars(1600, 0.1), rolls: [['2008-01-01', null, 'GCG08', 1.2]] } };
+    const before = fx.events.filter(e => e.type === 'day.settle').length;
+    const ev = await sync(fx.events, { markets: mk, now: new Date(Date.parse(fx.events.at(-1).ts) + 3 * 86400000) });
+    assert.ok(ev.filter(e => e.type === 'day.settle').length > before);
+    assert.ok((await verifyChain(ev)).ok);
+    const v = sessionView(await replay(ev), { markets: mk, events: ev, now: new Date(Date.parse(fx.events.at(-1).ts) + 3 * 86400000) });
+    assert.deepEqual(v.legs.map(l => l.market), ['GC']);
+  });
+});
