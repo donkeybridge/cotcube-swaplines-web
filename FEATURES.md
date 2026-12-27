@@ -1,0 +1,49 @@
+# Feature-Wünsche (geparkt)
+
+Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge oben, mit Datum.
+
+## UAT
+
+### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
+Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
+Vorschlag:
+- Sitzung = Konto mit **einem** verdeckten Stichtag für alle Märkte (Gleichlauf und Krisen zwischen Märkten bleiben echt)
+- Markt wird erst beim Trade gewählt; pro Markt eine Netto-Position, beliebig viele Märkte gleichzeitig
+- ein Topf Kapital, Margin aller Positionen zusammengerechnet (gebunden / frei)
+- Startbildschirm = Liste der Konten (Startkapital, aktueller Stand); mehrere Konten mit verschiedenen Stichtagen bleiben möglich
+- das Feld „Markt“ beim Start der Sitzung passt dann nicht mehr
+
+Folgen: `session.start` ohne Markt, Kontostand mit Positionen je Markt, `day.settle` trägt die Kerzen aller Märkte mit
+offenen Orders oder Positionen.
+
+### Fill-Logik („Heißlaufproblematik“)
+Ausführung genauer ausarbeiten: bisher grundsätzlich zum gesetzten Stop, wenige Ticks Abweichung in Ordnung.
+Offen: Gaps, Limit-Tage, schnelle Märkte, Teilausführungen.
+
+### VI im UAT?
+Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brauchbar. Offen, ob VI im UAT angeboten wird.
+
+## Swaplines
+
+### Bruchregel
+Bisher endet eine Linie am ersten Bar jenseits der Linie (Docht reicht). Vorschlag: Docht darf durchstechen, Schlusskurs
+nicht (Berührungen auf Hoch/Tief im Band, Bruch = Schluss jenseits der Linie um mehr als das Band). Trennen: Fehler beim
+Finden (rückblickend) und Bruchsignal in Echtzeit (am Tagesschluss entscheidbar, ohne Vorgriff). Offen: Deckel für die
+Dochttiefe (Anteil der Tagesspanne?), ein oder zwei Schlusskurse.
+
+### Ablaufregel für Linien, die nie brechen
+Linien, die sich vom Kurs entfernen (obere steigend, untere fallend), brechen nie und sammeln sich als Zombies.
+Ideen: höchste Zeit seit der letzten Berührung oder höchster Abstand zum Kurs in Tagesspannen.
+
+### Deckel für die Deviation bei steilen Linien
+Die zeitliche Toleranz (Deviation) mal Steigung erzeugt bei steilen Linien „Phantompunkte“ weit neben dem Kurs.
+Deckel in Preis-Ticks oder abhängig von der Steigung.
+
+### Definition von „Nähe“
+Vorläufig: halbe durchschnittliche Tagesspanne der letzten 20 Tage (im Chart einstellbar). Endgültige Definition offen.
+
+## Daten
+
+### Neue COT-Märkte
+SOFR-3M (Nachfolger von GE), ZB 30Y, UB Ultra Bond, ZQ Fed Funds, MSCI EM und EAFE (ICE), Canola (ICE), Brent (NYMEX).
+Braucht eine Kursquelle.
