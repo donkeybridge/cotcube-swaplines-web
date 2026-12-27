@@ -90,12 +90,30 @@
   canvas { height: clamp(420px, calc(100vh - 150px), 1100px); }
   header h1 { font-size: 22px; }
 }
+.uat-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.uat-top h1, .uat-top h2 { margin: 0; }
+.uat-note { margin: 0; font-size: 13px; color: var(--ink-2); }
+.uat-note.warn { color: var(--bear); }
+.uat-note.gm { background: color-mix(in srgb, var(--fresh) 18%, var(--surface)); border: 1px solid var(--fresh); border-radius: 6px; padding: 8px 12px; color: var(--ink); }
+.uat-new { max-width: 420px; }
+.uat-new input, .uat-new select { font: 500 13px var(--sans); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); }
+.uat-new label { font: 500 11px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.chip.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); justify-self: start; }
+.uat-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 14px; }
+.uat-kv dt { font: 500 11px/1.9 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.uat-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.uat-kv dd.locked { color: var(--bear); } .uat-kv dd.open { color: var(--bull); }
+.uat-cv { height: clamp(320px, 55vw, 560px); cursor: default; }
+.uat-log { margin: 8px 0 0; padding-left: 20px; font: 12px/1.6 var(--mono); color: var(--ink-2); }
+#uat-root .wrap { max-width: 1280px; }
+#uat-root .panel { display: grid; gap: 8px; }
+#uat-root h2 { margin: 0; }
 </style>
 
 <div class="wrap">
   <header>
     <div class="eyebrow" id="eyebrow">Tageskerzen · Fenster = ganze Historie</div>
-    <h1 id="title">Swaplines</h1>
+    <div class="uat-top"><h1 id="title">Swaplines</h1><button class="chip" id="to-uat" title="Papierhandel in Echtzeit">UAT →</button></div>
   </header>
 
   <div class="layout">
@@ -237,5 +255,14 @@
   </div>
 </div>
 
-<script type="module" src="app.mjs"></script>
+<div id="uat-root" hidden></div>
+<script type="module">
+  // "#uat" opens the paper-trading page instead of the chart (each loads only its own data)
+  document.getElementById("to-uat").addEventListener("click", () => { location.hash = "uat"; location.reload(); });
+  if (location.hash === "#uat") {
+    document.querySelector(".wrap").hidden = true;
+    document.getElementById("uat-root").hidden = false;
+    import("./uat.mjs");
+  } else import("./app.mjs");
+</script>
 

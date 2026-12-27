@@ -239,3 +239,13 @@ describe('Mehrere Sitzungen: Liste, Speichern, Öffnen', () => {
     assert.match(opened.notice, /älter/);
   });
 });
+
+describe('Nächste neue Kerze (Countdown)', () => {
+  it('heute 22:30, nach 22:30 der nächste Handelstag, über Wochenende und Feiertag', async () => {
+    const { nextRollover } = await import('../core/calendar.mjs');
+    assert.equal(nextRollover(at('2027-03-01T10:00:00+01:00')).toISOString(), '2027-03-01T21:30:00.000Z');
+    assert.equal(nextRollover(at('2027-03-01T22:30:00+01:00')).toISOString(), '2027-03-02T21:30:00.000Z');
+    assert.equal(nextRollover(at('2027-03-05T23:00:00+01:00')).toISOString(), '2027-03-08T21:30:00.000Z');
+    assert.equal(nextRollover(at('2027-03-25T23:00:00+01:00'), { holidays: ['2027-03-26', '2027-03-29'] }).toISOString(), '2027-03-30T20:30:00.000Z');
+  });
+});

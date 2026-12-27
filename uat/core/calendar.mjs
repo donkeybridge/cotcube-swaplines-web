@@ -50,6 +50,16 @@ export function rollovers(start, now, { cutoff = '22:30', holidays = [] } = {}) 
   return out;
 }
 
+// the next cutoff after `now` (for a countdown to the next candle)
+export function nextRollover(now, { cutoff = '22:30', holidays = [] } = {}) {
+  const b = berlin(now), open = d => { const w = new Date(d + 'T12:00:00Z').getUTCDay(); return w >= 1 && w <= 5 && !holidays.includes(d); };
+  let ymd = b.ymd;
+  if (!(open(ymd) && b.hm < cutoff)) {
+    do { ymd = new Date(Date.parse(ymd + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10); } while (!open(ymd));
+  }
+  return cutoffAt(ymd, cutoff);
+}
+
 // last real trading day whose cutoff has passed at `now`, and the trading day before a given one
 export function lastSettledDay(now, { cutoff = '22:30', holidays = [] } = {}) {
   const b = berlin(now);
