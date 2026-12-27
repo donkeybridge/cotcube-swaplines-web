@@ -155,12 +155,13 @@ h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt (bis he
   function render() {
     const now = new Date(), v = view, nr = nextRollover(now, { holidays: hs }), mins = Math.max(0, Math.round((nr - now) / 60000));
     const pos = v.position.qty === 0 ? 'keine' : `${v.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(v.position.qty))} @ ${num(v.position.avg, 2)}`;
+    const kv = (k, v, cls) => h('div', {}, h('dt', {}, k), h('dd', { class: cls }, v));
     info.replaceChildren(h('dl', { class: 'uat-kv' },
-      h('dt', {}, 'Heute'), h('dd', {}, dmy(v.bars.at(-1).d)),
-      h('dt', {}, 'Konto'), h('dd', {}, `${usd(v.equity)} (Start ${usd(v.startCapital)})`),
-      h('dt', {}, 'Position'), h('dd', {}, pos),
-      h('dt', {}, 'Ordereingabe'), h('dd', { class: v.locked ? 'locked' : 'open' }, v.locked ? 'gesperrt bis 22:30 (US-Sitzung)' : 'frei'),
-      h('dt', {}, 'Nächste Kerze'), h('dd', {}, v.ended ? 'keine mehr – die Daten sind zu Ende' : `${berlinTime(nr)} (in ${Math.floor(mins / 60)} h ${mins % 60} min)`)));
+      kv('Heute', dmy(v.bars.at(-1).d)),
+      kv('Konto', `${usd(v.equity)} (Start ${usd(v.startCapital)})`),
+      kv('Position', pos),
+      kv('Ordereingabe', v.locked ? 'gesperrt bis 22:30 (US-Sitzung)' : 'frei', v.locked ? 'locked' : 'open'),
+      kv('Nächste Kerze', v.ended ? 'keine mehr – die Daten sind zu Ende' : `${berlinTime(nr)} (in ${Math.floor(mins / 60)} h ${mins % 60} min)`)));
     banner.replaceChildren(v.pauseIn == null ? '' : h('p', { class: 'uat-note gm' }, h('b', {}, 'Spielleiter: '),
       v.pauseIn === 1 ? 'Mit der nächsten Kerze beginnt die Feiertagspause (Weihnachten bis Neujahr).' : `In ${v.pauseIn} Handelstagen beginnt die Feiertagspause (Weihnachten bis Neujahr).`,
       ' Vor der Pause werden alle Einstiegsorders gelöscht; Ausstiege und Stops bleiben stehen. Die Pause läuft ohne Zeitverlust durch.'));
