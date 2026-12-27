@@ -64,6 +64,8 @@ Ideen: höchste Zeit seit der letzten Berührung oder höchster Abstand zum Kurs
 
 ### Deckel für die Deviation bei steilen Linien
 Die zeitliche Toleranz (Deviation) mal Steigung erzeugt bei steilen Linien „Phantompunkte“ weit neben dem Kurs.
+Messung 2026-12-27 (logarithmische Linien, mittlere Toleranz, Deviation −0,5/+2): bei GC, CL und ZN zählen 34–40 %
+aller Berührungspunkte nur dank der Deviation; ohne sie lägen sie außerhalb der Toleranz.
 Deckel in Preis-Ticks oder abhängig von der Steigung.
 
 ### Definition von „Nähe“
