@@ -179,9 +179,17 @@ canvas.uat-cv.marking { cursor: crosshair; }
       </div>
     </div>
 
-    <div class="pgroup ratio" title="Wie weit ein Punkt neben der Linie liegen darf und trotzdem als Berührung zählt. Mehr Toleranz bringt mehr Linien, aber auch mehr Zufallstreffer.">
-      <span class="plabel">Toleranz <output id="tol-out" for="tol">5 Ticks</output></span>
-      <input type="range" id="tol" min="0" max="5" step="1" value="2" aria-label="Toleranz">
+    <div class="pgroup ratio" title="Wie weit ein Punkt neben der Linie liegen darf und trotzdem als Berührung zählt: drei Stufen je Markt (2,5 / 5 / 10 % der typischen Tagesspanne). Mehr Toleranz bringt mehr Linien, aber auch mehr Zufallstreffer.">
+      <span class="plabel">Toleranz <output id="tol-out" for="tol"></output></span>
+      <input type="range" id="tol" min="0" max="2" step="1" value="1" aria-label="Toleranz (eng / mittel / weit)">
+    </div>
+
+    <div class="pgroup" role="group" aria-label="Linien" title="Logarithmisch: gerade Linie auf logarithmischen Kursen, also ein fester Prozentsatz pro Tag (auf der Preisachse leicht gebogen); linear: gerade Linie auf den Kursen">
+      <span class="plabel">Linien</span>
+      <div class="chips">
+        <button class="chip" data-space="log" aria-pressed="true">logarithmisch</button>
+        <button class="chip" data-space="lin" aria-pressed="false">linear</button>
+      </div>
     </div>
 
     <div class="pgroup" role="group" aria-label="Deviation" title="Zeitlicher Spielraum für Berührungen: Richtung heute / Richtung Vergangenheit">

@@ -3,7 +3,7 @@
 // hidden start day each), account with margin and margin call, lock window, countdown to the next candle, pause
 // notices, protocol and backup. State lives in the artifact's db (server) or, without it, in this browser.
 // Orders follow in phase 6.
-import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings } from './core.mjs';
+import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
 import { DEFAULT_PARAMS, startSession, sync, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
@@ -16,15 +16,21 @@ import { exportBackup, importBackup } from './uat/core/backup.mjs';
 const RULESET = 1, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-const chartSettings = loadSettings(storage, { tol: 5, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5 });
+const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5 });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '< 3 M' };
-const TOLS = [1, 2, 5, 10, 20, 50], DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']];
-// line rules { tol, dev, ratio, lengths, sides, near }: a new account takes them from the chart settings and pins them
-const rulesOf = c => ({ tol: TOLS.includes(c.tol) ? c.tol : 5, dev: c.dev ?? '0.5-2', ratio: c.ratio ?? 0.15,
+const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
+const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
+// line rules { space, level, ratio, lengths, sides, near }: tolerance as a step (eng / mittel / weit = 2,5 / 5 / 10 % of
+// the typical daily range), the value per market comes from its market file; lines exist for deviation −0.5/+2 only.
+// A new account takes the rules from the chart settings and pins them.
+const rulesOf = c => ({ space: c.space === 'lin' ? 'lin' : 'log', level: Math.max(0, Math.min(2, c.level ?? 1)), ratio: c.ratio ?? 0.15,
   lengths: [...(c.lengths ?? ['q'])], sides: [...(c.sides ?? ['u', 'l'])], near: c.near ?? 0.5 });
-const rulesText = r => `Toleranz ${r.tol} Ticks, Deviation ${DEVS.find(d => d[0] === r.dev)?.[1] ?? r.dev}, min_ratio ${num(r.ratio)}, ` +
+const rulesText = r => `Linien ${SPACES.find(x => x[0] === r.space)[1]}, Toleranz ${LEVELS[r.level]} (je Markt ${['2,5', '5', '10'][r.level]} % der typischen Tagesspanne), ` +
+  `Deviation −0,5 / +2, min_ratio ${num(r.ratio)}, ` +
   `Längen ${['5', '1', 'q', 's'].filter(l => r.lengths.includes(l)).map(l => LEN_TXT[l]).join(', ') || 'keine'}, ` +
   `Seiten ${r.sides.length === 2 ? 'beide' : r.sides[0] === 'u' ? 'Angebot' : 'Nachfrage'}, Nähe ${num(r.near)} Tagesspannen`;
+// tolerance of a market under the rules, as text
+const tolText = (mk, r) => { const t = mk?.tol?.[r.space]?.[r.level]; return t == null ? '–' : r.space === 'log' ? `${num(t, 3)} %` : `${t} Ticks`; };
 const sameRules = (a, b) => JSON.stringify(rulesOf(a)) === JSON.stringify(rulesOf(b));
 const MODE_TXT = { deadline: 'bis zur nächsten Kerze reduzieren, sonst wird zum nächsten Open glattgestellt',
   immediate: 'zum nächsten Open wird glattgestellt', warn: 'nur Warnung, es wird nichts erzwungen' };
@@ -57,15 +63,16 @@ async function loadMarket(sym) {
   if (!marketCache.has(sym)) marketCache.set(sym, fetchJSON(`market_${sym}.json`).then(m => ({ ...m, bars: m.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c })) })));
   return marketCache.get(sym);
 }
-// { set, raw }: one tolerance set of a market and deviation, and its decoded lines (null when there is no file)
-async function loadLines(sym, { tol, dev }) {
-  const key = `${sym}|${dev}|${tol}`;
+// { set, raw }: the tolerance set of a market for a price space and step, and its decoded lines (null without file)
+async function loadLines(sym, { space, level }) {
+  const key = `${sym}|${space}|${level}`;
   if (!lineCache.has(key)) lineCache.set(key, (async () => {
-    const mk = await loadMarket(sym);
-    const r = await fetch(`v2/lines_${sym}_${dev === '0' ? '0-0' : dev}.txt`);
+    const mk = await loadMarket(sym), tol = mk.tol?.[space]?.[level];
+    if (tol == null) return null;
+    const r = await fetch(`v3/lines_${sym}_${space}.txt`);
     if (!r.ok) return null;
     const set = await decodeTolerance(await r.text(), tol);
-    return set ? { set, raw: decodeRows(set.l, { bars: mk.bars, tick: mk.tick }) } : null;
+    return set ? { set, raw: decodeRows(set.l, { bars: mk.bars, tick: mk.tick, space }) } : null;
   })().catch(() => null));
   return lineCache.get(key);
 }
@@ -73,7 +80,7 @@ async function loadLines(sym, { tol, dev }) {
 async function signalsOf(sym, rules) {
   const mk = await loadMarket(sym), ls = await loadLines(sym, rules);
   if (!ls) return new Set();
-  return new Set(signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, from: '1900-01-01', to: '2100-12-31' }).keys());
+  return new Set(signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, space: rules.space, from: '1900-01-01', to: '2100-12-31' }).keys());
 }
 
 function frame(...kids) {
@@ -188,16 +195,16 @@ async function showSession(id) {
   // view controls as in the chart: lengths, sides, tolerance, deviation, min_ratio, marking
   const chip = (label, pressed, onclick, attrs = {}) => h('button', { class: 'chip', 'aria-pressed': String(pressed), onclick, ...attrs }, label);
   const tolOut = h('output', {}), ratioOut = h('output', {});
-  const tolIn = h('input', { type: 'range', min: 0, max: TOLS.length - 1, step: 1, value: TOLS.indexOf(vr.tol), 'aria-label': 'Toleranz',
-    oninput: () => { vr.tol = TOLS[+tolIn.value]; reloadLines(); } });
+  const tolIn = h('input', { type: 'range', min: 0, max: 2, step: 1, value: vr.level, 'aria-label': 'Toleranz (eng / mittel / weit)',
+    oninput: () => { vr.level = +tolIn.value; reloadLines(); } });
   const ratioIn = h('input', { type: 'range', min: 0, max: 0.5, step: 0.01, value: vr.ratio, 'aria-label': 'min_ratio',
     oninput: () => { vr.ratio = +ratioIn.value; render(); } });
   const controls = h('div', { class: 'uat-controls' });
   const rulesNote = h('p', { class: 'note' });
   function renderControls() {
     const toggle = (list, x) => list.includes(x) ? list.filter(y => y !== x) : [...list, x];
-    tolOut.textContent = `${vr.tol} Ticks`; ratioOut.textContent = num(vr.ratio);
-    tolIn.value = TOLS.indexOf(vr.tol); ratioIn.value = vr.ratio;
+    tolOut.textContent = `${LEVELS[vr.level]}: ${tolText(mks[cur], vr)}`; ratioOut.textContent = num(vr.ratio);
+    tolIn.value = vr.level; ratioIn.value = vr.ratio;
     controls.replaceChildren(
       h('div', { class: 'group' }, h('span', {}, 'Länge'), ...[['5', '> 5 J'], ['1', '1–5 J'], ['q', '3 M–1 J'], ['s', '< 3 M']].map(([l, t]) =>
         chip(t, vr.lengths.includes(l), () => { vr.lengths = toggle(vr.lengths, l); render(); }))),
@@ -205,7 +212,9 @@ async function showSession(id) {
         chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--supply)' }), 'Angebot'), vr.sides.includes('u'), () => { vr.sides = toggle(vr.sides, 'u'); render(); }),
         chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--demand)' }), 'Nachfrage'), vr.sides.includes('l'), () => { vr.sides = toggle(vr.sides, 'l'); render(); })),
       h('div', { class: 'group ratio' }, h('span', {}, 'Toleranz'), tolIn, tolOut),
-      h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, vr.dev === d, () => { vr.dev = d; reloadLines(); }))),
+      h('div', { class: 'group' }, h('span', {}, 'Linien'), ...SPACES.map(([sp, t]) => chip(t, vr.space === sp, () => { vr.space = sp; reloadLines(); }))),
+      h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, d === DEV, () => {},
+        d === DEV ? {} : { disabled: true, title: 'Für diese Deviation sind keine Linien gerechnet' }))),
       h('div', { class: 'group ratio' }, h('span', {}, 'min_ratio'), ratioIn, ratioOut),
       h('div', { class: 'group' }, chip('Markieren', marking, () => { marking = !marking; render(); }),
         pins.size ? chip('Markierungen aufheben', false, () => { pins.clear(); render(); }) : null,
@@ -238,10 +247,10 @@ async function showSession(id) {
   async function select(sym) { cur = sym; await reloadLines(); }
   // lines of the current market for the view's tolerance and deviation
   async function reloadLines() {
-    const sym = cur, key = `${vr.tol}|${vr.dev}`;
+    const sym = cur, key = `${vr.space}|${vr.level}`;
     lines = null; render();
     const ls = await loadLines(sym, vr);
-    if (cur === sym && `${vr.tol}|${vr.dev}` === key) { lines = ls?.raw ?? null; render(); }
+    if (cur === sym && `${vr.space}|${vr.level}` === key) { lines = ls?.raw ?? null; render(); }
   }
 
   let view = null;
@@ -373,13 +382,16 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set()) {
   if (raw) {
     const sel = { l: new Set(rules.lengths), s: new Set(rules.sides), ratio: rules.ratio };
     for (const l of linesInView(raw, { asOf: day, N, sel, view: { a, b: last }, lastBar: last })) {
-      const s = Math.max(l.t[0], a), e = l.b != null && l.b <= day ? l.b : last, p = j => l.p - l.m * (l.e - j);
+      const s = Math.max(l.t[0], a), e = l.b != null && l.b <= day ? l.b : last, p = j => priceAt(l, j);
+      // straight for linear lines, short segments for log lines (curves on the price axis)
+      const path = (j0, j1) => { g.beginPath(); g.moveTo(X(j0), Y(p(j0))); const n = l.log ? Math.max(1, Math.ceil(Math.abs(X(j1) - X(j0)) / 6)) : 1;
+        for (let k = 1; k <= n; k++) { const j = j0 + (j1 - j0) * k / n; g.lineTo(X(j), Y(p(j))); } g.stroke(); };
       const key = `${l.s}${l.d}${l.t[0]}:${l.m}`, pinned = pins.has(key);
       segs.push({ key, x1: X(s), y1: Y(p(s)), x2: X(e), y2: Y(p(e)) });
-      if (pinned) { g.strokeStyle = col('--fresh'); g.lineWidth = 6; g.globalAlpha = 0.45; g.setLineDash([]); g.beginPath(); g.moveTo(X(s), Y(p(s))); g.lineTo(X(e), Y(p(e))); g.stroke(); g.globalAlpha = 1; }
+      if (pinned) { g.strokeStyle = col('--fresh'); g.lineWidth = 6; g.globalAlpha = 0.45; g.setLineDash([]); path(s, e); g.globalAlpha = 1; }
       g.strokeStyle = col(l.s === 'u' ? '--supply' : '--demand'); g.lineWidth = pinned ? 2.2 : 1.4;
-      g.setLineDash([]); g.beginPath(); g.moveTo(X(s), Y(p(s))); g.lineTo(X(Math.min(l.e, e)), Y(p(Math.min(l.e, e)))); g.stroke();
-      if (e > l.e) { g.setLineDash([5, 4]); g.beginPath(); g.moveTo(X(Math.max(l.e, s)), Y(p(Math.max(l.e, s)))); g.lineTo(X(e), Y(p(e))); g.stroke(); }
+      g.setLineDash([]); path(s, Math.min(l.e, e));
+      if (e > l.e) { g.setLineDash([5, 4]); path(Math.max(l.e, s), e); }
       if (l.b === day && last === day) { g.setLineDash([]); const x = X(day), y = Y(p(day)); g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); }
     }
     g.setLineDash([]);
