@@ -381,7 +381,8 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), count
   g.font = '11px "IBM Plex Mono", monospace'; g.fillStyle = col('--ink-3'); g.strokeStyle = col('--grid'); g.lineWidth = 1;
   for (let k = 0; k <= 5; k++) { const p = lo + (hi - lo) * k / 5, y = Y(p); g.beginPath(); g.moveTo(pad.l, y); g.lineTo(W - pad.r, y); g.stroke(); g.fillText(num(p, p < 10 ? 4 : 2), W - pad.r + 6, y + 4); }
   // date axis: first trading day of each month (or quarter on long spans)
-  const every = span > 260 ? 3 : 1;
+  // months per label so that labels stay at least ~48 px apart (1, 2, 3, 6 or 12 months)
+  const monthPx = xw * 21, every = [1, 2, 3, 6, 12].find(k => k * monthPx >= 48) ?? 24;
   for (let j = a + 1; j <= end; j++) {
     const m0 = +vb[j - 1].d.slice(5, 7), m1 = +vb[j].d.slice(5, 7);
     if (m0 !== m1 && (m1 - 1) % every === 0) g.fillText(`${vb[j].d.slice(5, 7)}/${vb[j].d.slice(2, 4)}`, X(j) - 14, H - 6);
