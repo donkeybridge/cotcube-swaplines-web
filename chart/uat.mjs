@@ -83,6 +83,12 @@ async function signalsOf(sym, rules) {
   return new Set(signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, space: rules.space, from: '1900-01-01', to: '2100-12-31' }).keys());
 }
 
+// account screen: no big heading, everything that is needed above the chart in few rows
+function frameCompact(...kids) {
+  root.replaceChildren(h('div', { class: 'wrap uat-compact' },
+    serverOk ? null : h('p', { class: 'uat-note warn' }, 'Server-Speicher nicht verfügbar: Konten werden nur in diesem Browser gespeichert, der Anker liegt ebenfalls hier.'),
+    ...kids));
+}
 function frame(...kids) {
   root.replaceChildren(h('div', { class: 'wrap' },
     h('header', {},
@@ -192,7 +198,6 @@ async function showSession(id) {
     } catch (e) { backupNote.textContent = `Nicht eingespielt: ${e.message}`; }
     fileIn.value = '';
   } });
-  const chartTitle = h('h2', {});
   // view controls as in the chart: lengths, sides, tolerance, deviation, min_ratio, marking
   const chip = (label, pressed, onclick, attrs = {}) => h('button', { class: 'chip', 'aria-pressed': String(pressed), onclick, ...attrs }, label);
   const tolOut = h('output', {}), ratioOut = h('output', {});
@@ -225,13 +230,14 @@ async function showSession(id) {
     rulesNote.textContent = `Regeln des Kontos: ${rulesText(acct)}.` + (sameRules(vr, acct) ? '' : ' Die Ansicht weicht davon ab.');
   }
 
-  frame(
+  frameCompact(
     h('div', { class: 'uat-top' }, h('button', { class: 'chip', onclick: () => { clearInterval(timer); showList(); } }, '← Konten'),
-      h('h2', {}, `Konto vom ${dmy(new Date(events[0].ts).toISOString().slice(0, 10))}`)),
+      h('h2', {}, `Konto vom ${dmy(new Date(events[0].ts).toISOString().slice(0, 10))}`), info,
+      h('button', { class: 'chip', onclick: () => { location.hash = ''; location.reload(); } }, '← Chart')),
     notice ? h('p', { class: 'uat-note warn' }, notice) : null,
-    info, banner, legChips, chartTitle, controls,
+    banner, h('div', { class: 'uat-row' }, legChips, spanChips), controls,
     h('div', { class: 'chart' }, canvas, tip, h('div', { class: 'zoombtns' },
-      h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))), spanChips,
+      h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
     h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien), Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
     rulesNote,
     h('section', { class: 'panel' }, h('h2', {}, 'Orders'), h('p', { class: 'help' }, 'Ordereingabe kommt in Phase 6.')),
@@ -282,9 +288,9 @@ async function showSession(id) {
       ' Vorher werden die Einstiegsorders dieses Marktes gelöscht; Ausstiege und Stops bleiben stehen. Die Pause läuft ohne Zeitverlust durch.'));
     banner.replaceChildren(...notes);
     legChips.replaceChildren(...v.legs.map(l => h('button', { class: 'chip', 'aria-pressed': String(l.market === cur), onclick: () => select(l.market) },
-      `${marketName(l.market)} (${l.market})`, l.position.qty ? h('small', {}, ` ${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}`) : null)));
+      `${marketName(l.market)} (${l.market})`, l.position.qty ? h('small', {}, ` ${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}`) : null,
+      l.ended ? h('small', {}, ' · Daten zu Ende') : null)));
     const leg = v.legs.find(l => l.market === cur);
-    chartTitle.textContent = `${marketName(cur)} (${cur})${leg.ended ? ' – Daten zu Ende' : ''}`;
     log.replaceChildren(...events.slice(-40).reverse().map(e => h('li', {}, `${berlinTime(new Date(e.ts))} · ${eventText(e)}`)));
     renderControls();
     canvas.classList.toggle('marking', marking);
