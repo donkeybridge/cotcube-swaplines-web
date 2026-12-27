@@ -8,7 +8,7 @@ import {
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 },
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
@@ -145,7 +145,7 @@ function draw() {
   const S = scales(), level = detailLevel(S.span, settings.lod);
   applyLocks(level);
   const cInk3 = css('--ink-3'), cGrid = css('--grid'), cCandle = css('--candle'), cSurf = css('--surface');
-  const cSide = { u: css('--supply'), l: css('--demand') };
+  const cSide = { u: css('--supply'), l: css('--demand') }, cCounter = css('--ink-3');
   ctx.font = '11px ' + css('--mono');
   ctx.fillStyle = cInk3; ctx.strokeStyle = cGrid; ctx.lineWidth = 1;
   const step = niceStep(S.y1 - S.y0, 6);
@@ -226,12 +226,14 @@ function draw() {
   const focus = hover ?? activeRow;
   const dim = focus !== null || pinned.size > 0;
   const drawLine = (l, strong, isFresh = false) => {
-    const c = cSide[l.side], end = Math.min(l.end, lb);
+    // counter lines (rising resistance, falling support) greyed out on request; only uf and lr give signals
+    const counter = settings.counterGrey && (l.side === 'u' ? l.dir === 'r' : l.dir === 'f');
+    const c = counter && !strong ? cCounter : cSide[l.side], end = Math.min(l.end, lb);
     if (isFresh) { // halo under the line
       ctx.globalAlpha = 0.35; ctx.strokeStyle = css('--fresh'); ctx.lineWidth = 9; ctx.setLineDash([]); ctx.lineCap = 'round';
       linePath(S, l, l.start, end); ctx.lineCap = 'butt';
     }
-    ctx.globalAlpha = !dim ? (l.cls === '5' ? 0.9 : 0.7) : strong ? 1 : 0.12;
+    ctx.globalAlpha = (!dim ? (l.cls === '5' ? 0.9 : 0.7) : strong ? 1 : 0.12) * (counter && !strong ? 0.45 : 1);
     ctx.strokeStyle = c; ctx.lineWidth = strong ? 3 : l.cls === '5' ? 2 : 1.5; ctx.setLineDash([]);
     linePath(S, l, l.start, l.det);
     ctx.setLineDash([4, 4]); ctx.lineWidth = strong ? 2 : 1.25;
@@ -513,6 +515,8 @@ const toggle = (attr, set) => document.querySelectorAll(`[data-${attr}]`).forEac
   clearFresh(); tableKey = ''; draw();
 }));
 toggle('l', sel.l); toggle('s', sel.s);
+$('counter-grey').setAttribute('aria-pressed', settings.counterGrey);
+$('counter-grey').addEventListener('click', () => { settings.counterGrey = !settings.counterGrey; $('counter-grey').setAttribute('aria-pressed', settings.counterGrey); persist(); draw(); });
 tolIn.addEventListener('input', () => { clearFresh(); curLevel = +tolIn.value; loadLines(); });
 document.querySelectorAll('[data-space]').forEach(b => b.addEventListener('click', () => { clearFresh(); curSpace = b.dataset.space; syncChips(); loadLines(); }));
 // only −0.5/+2 is computed; the other deviations stay visible but greyed out

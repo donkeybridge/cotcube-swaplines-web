@@ -16,7 +16,7 @@ import { exportBackup, importBackup } from './uat/core/backup.mjs';
 const RULESET = 1, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5 });
+const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '< 3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
@@ -170,6 +170,7 @@ async function showSession(id) {
   const acct = rulesOf(start.params?.lines ?? chartSettings), vr = rulesOf(acct);
   let cur = syms[0], lines = null, marking = false;
   const pins = new Set();
+  let counterGrey = chartSettings.counterGrey !== false;
   let span = 250, back = 0; // visible bars, bars between the right edge and today (negative: free space after today)
 
   const canvas = h('canvas', { class: 'uat-cv', role: 'img', 'aria-label': 'Kerzenchart bis heute mit Swaplines' });
@@ -210,7 +211,9 @@ async function showSession(id) {
         chip(t, vr.lengths.includes(l), () => { vr.lengths = toggle(vr.lengths, l); render(); }))),
       h('div', { class: 'group' }, h('span', {}, 'Seite'),
         chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--supply)' }), 'Angebot'), vr.sides.includes('u'), () => { vr.sides = toggle(vr.sides, 'u'); render(); }),
-        chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--demand)' }), 'Nachfrage'), vr.sides.includes('l'), () => { vr.sides = toggle(vr.sides, 'l'); render(); })),
+        chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--demand)' }), 'Nachfrage'), vr.sides.includes('l'), () => { vr.sides = toggle(vr.sides, 'l'); render(); }),
+        chip('Gegenlinien grau', counterGrey, () => { counterGrey = !counterGrey; render(); },
+          { title: 'Steigende Widerstände und fallende Unterstützungen grau und blass zeichnen; Signale geben nur fallende Widerstände und steigende Unterstützungen' })),
       h('div', { class: 'group ratio' }, h('span', {}, 'Toleranz'), tolIn, tolOut),
       h('div', { class: 'group' }, h('span', {}, 'Linien'), ...SPACES.map(([sp, t]) => chip(t, vr.space === sp, () => { vr.space = sp; reloadLines(); }))),
       h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, d === DEV, () => {},
@@ -285,7 +288,7 @@ async function showSession(id) {
     log.replaceChildren(...events.slice(-40).reverse().map(e => h('li', {}, `${berlinTime(new Date(e.ts))} · ${eventText(e)}`)));
     renderControls();
     canvas.classList.toggle('marking', marking);
-    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins);
+    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey);
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
@@ -358,7 +361,7 @@ function eventText(e) {
 }
 
 // --- lines and drawing ----------------------------------------------------------------------------------------
-function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set()) {
+function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -389,12 +392,15 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set()) {
       const key = `${l.s}${l.d}${l.t[0]}:${l.m}`, pinned = pins.has(key);
       segs.push({ key, x1: X(s), y1: Y(p(s)), x2: X(e), y2: Y(p(e)) });
       if (pinned) { g.strokeStyle = col('--fresh'); g.lineWidth = 6; g.globalAlpha = 0.45; g.setLineDash([]); path(s, e); g.globalAlpha = 1; }
-      g.strokeStyle = col(l.s === 'u' ? '--supply' : '--demand'); g.lineWidth = pinned ? 2.2 : 1.4;
+      // counter lines (rising resistance, falling support) greyed out on request
+      const counter = counterGrey && !pinned && (l.s === 'u' ? l.d === 'r' : l.d === 'f');
+      g.globalAlpha = counter ? 0.45 : 1;
+      g.strokeStyle = counter ? col('--ink-3') : col(l.s === 'u' ? '--supply' : '--demand'); g.lineWidth = pinned ? 2.2 : 1.4;
       g.setLineDash([]); path(s, Math.min(l.e, e));
       if (e > l.e) { g.setLineDash([5, 4]); path(Math.max(l.e, s), e); }
       if (l.b === day && last === day) { g.setLineDash([]); const x = X(day), y = Y(p(day)); g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); }
     }
-    g.setLineDash([]);
+    g.setLineDash([]); g.globalAlpha = 1;
   }
   // today: thin vertical line when there is free space on the right
   if (last > day) { g.strokeStyle = col('--ink-3'); g.setLineDash([2, 4]); g.beginPath(); g.moveTo(X(day) + xw / 2, pad.t); g.lineTo(X(day) + xw / 2, H - pad.b); g.stroke(); g.setLineDash([]); }
