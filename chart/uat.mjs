@@ -18,6 +18,14 @@ const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const chartSettings = loadSettings(storage, { tol: 5, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5 });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '< 3 M' };
+const TOLS = [1, 2, 5, 10, 20, 50], DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']];
+// line rules { tol, dev, ratio, lengths, sides, near }: a new account takes them from the chart settings and pins them
+const rulesOf = c => ({ tol: TOLS.includes(c.tol) ? c.tol : 5, dev: c.dev ?? '0.5-2', ratio: c.ratio ?? 0.15,
+  lengths: [...(c.lengths ?? ['q'])], sides: [...(c.sides ?? ['u', 'l'])], near: c.near ?? 0.5 });
+const rulesText = r => `Toleranz ${r.tol} Ticks, Deviation ${DEVS.find(d => d[0] === r.dev)?.[1] ?? r.dev}, min_ratio ${num(r.ratio)}, ` +
+  `Längen ${['5', '1', 'q', 's'].filter(l => r.lengths.includes(l)).map(l => LEN_TXT[l]).join(', ') || 'keine'}, ` +
+  `Seiten ${r.sides.length === 2 ? 'beide' : r.sides[0] === 'u' ? 'Angebot' : 'Nachfrage'}, Nähe ${num(r.near)} Tagesspannen`;
+const sameRules = (a, b) => JSON.stringify(rulesOf(a)) === JSON.stringify(rulesOf(b));
 const MODE_TXT = { deadline: 'bis zur nächsten Kerze reduzieren, sonst wird zum nächsten Open glattgestellt',
   immediate: 'zum nächsten Open wird glattgestellt', warn: 'nur Warnung, es wird nichts erzwungen' };
 
@@ -49,22 +57,23 @@ async function loadMarket(sym) {
   if (!marketCache.has(sym)) marketCache.set(sym, fetchJSON(`market_${sym}.json`).then(m => ({ ...m, bars: m.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c })) })));
   return marketCache.get(sym);
 }
-// { set, raw }: the tolerance set of the saved settings and its decoded lines (null when the market has no file)
-async function loadLines(sym) {
-  if (!lineCache.has(sym)) lineCache.set(sym, (async () => {
-    const mk = await loadMarket(sym), dev = chartSettings.dev === '0' ? '0-0' : chartSettings.dev;
-    const r = await fetch(`v2/lines_${sym}_${dev}.txt`);
+// { set, raw }: one tolerance set of a market and deviation, and its decoded lines (null when there is no file)
+async function loadLines(sym, { tol, dev }) {
+  const key = `${sym}|${dev}|${tol}`;
+  if (!lineCache.has(key)) lineCache.set(key, (async () => {
+    const mk = await loadMarket(sym);
+    const r = await fetch(`v2/lines_${sym}_${dev === '0' ? '0-0' : dev}.txt`);
     if (!r.ok) return null;
-    const set = await decodeTolerance(await r.text(), chartSettings.tol);
+    const set = await decodeTolerance(await r.text(), tol);
     return set ? { set, raw: decodeRows(set.l, { bars: mk.bars, tick: mk.tick }) } : null;
   })().catch(() => null));
-  return lineCache.get(sym);
+  return lineCache.get(key);
 }
-// signal days of a market (strong line near the price), over the whole history
-async function signalsOf(sym) {
-  const mk = await loadMarket(sym), ls = await loadLines(sym);
+// signal days of a market under the given rules (strong line near the price), over the whole history
+async function signalsOf(sym, rules) {
+  const mk = await loadMarket(sym), ls = await loadLines(sym, rules);
   if (!ls) return new Set();
-  return new Set(signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: chartSettings.ratio, near: chartSettings.near, from: '1900-01-01', to: '2100-12-31' }).keys());
+  return new Set(signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, from: '1900-01-01', to: '2100-12-31' }).keys());
 }
 
 function frame(...kids) {
@@ -81,10 +90,17 @@ async function showList(message) {
   const list = await listSessions(store);
   const cap = h('input', { type: 'number', id: 'uat-cap', min: 1000, step: 1000, value: 50000 });
   const status = h('p', { class: 'uat-note', role: 'status' }, message ?? '');
-  const start = h('button', { class: 'chip primary', onclick: async () => {
-    start.disabled = true; status.textContent = 'Kurse und Linien werden geladen, Starttage verdeckt gezogen …';
-    try { await newSession(+cap.value); } catch (e) { status.textContent = `Fehler: ${e.message}`; start.disabled = false; }
-  } }, 'Konto eröffnen');
+  const rules = rulesOf(chartSettings);
+  const confirmBox = h('div', { class: 'uat-confirm', hidden: true },
+    h('p', { class: 'help' }, h('b', {}, 'Linienregeln für dieses Konto'), ' (aus deinen Chart-Einstellungen): ', rulesText(rules),
+      '. Damit werden die Signale gezogen; im Konto bleiben die Regeln fest, die Ansicht kannst du trotzdem umschalten.'),
+    h('div', { class: 'chips' },
+      h('button', { class: 'chip primary', onclick: async e => {
+        e.target.disabled = true; status.textContent = 'Kurse und Linien werden geladen, Starttage verdeckt gezogen …';
+        try { await newSession(+cap.value, rules); } catch (err) { status.textContent = `Fehler: ${err.message}`; e.target.disabled = false; }
+      } }, 'Mit diesen Regeln eröffnen'),
+      h('button', { class: 'chip', onclick: () => { confirmBox.hidden = true; start.hidden = false; } }, 'Abbrechen')));
+  const start = h('button', { class: 'chip primary', onclick: () => { start.hidden = true; confirmBox.hidden = false; } }, 'Konto eröffnen');
   const mkts = list => (list ?? []).map(m => m).join(' · ');
   frame(
     list.length ? h('div', { class: 'table-wrap' }, h('table', {},
@@ -97,7 +113,7 @@ async function showList(message) {
       h('h2', {}, 'Neues Konto'),
       h('label', { for: 'uat-cap' }, 'Startkapital (USD)'), cap,
       h('p', { class: 'help' }, `Märkte: ${DEFAULT_PARAMS.markets.map(s => `${marketName(s)} (${s})`).join(', ')}. Jeder Markt bekommt einen eigenen verdeckten Starttag (2010–2020), der für dich „heute“ ist. Mindestens ein Markt hat heute ein Signal, ein weiterer in den nächsten ${DEFAULT_PARAMS.signals.soonDays} Handelstagen. Das Kapital gilt für alle Märkte gemeinsam; fällt das Konto unter die Erhaltungsmargin (${num(DEFAULT_PARAMS.marginCall.maintenance * 100, 0)} % der Anfangsmargin), kommt ein Margin Call. Empfehlung: 50.000 $ oder der Betrag, mit dem du live gehen willst.`),
-      start, status));
+      start, confirmBox, status));
 }
 
 // delete with a question first: window.confirm where the frame shows it, else a second click on the same button
@@ -120,15 +136,15 @@ function deleteButton(s, status) {
   return btn;
 }
 
-async function newSession(capital) {
+async function newSession(capital, rules) {
   const syms = DEFAULT_PARAMS.markets;
   const inputs = await Promise.all(syms.map(async sym => {
     const mk = await loadMarket(sym);
-    return { meta: { sym, tick: mk.tick, multiplier: mk.multiplier, marginPct: mk.margin_pct }, bars: mk.bars, signals: await signalsOf(sym) };
+    return { meta: { sym, tick: mk.tick, multiplier: mk.multiplier, marginPct: mk.margin_pct }, bars: mk.bars, signals: await signalsOf(sym, rules) };
   }));
   const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 10);
   const rng = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
-  const ev = await startSession({ id, markets: inputs, rng, now: new Date(), startCapital: capital, ruleset: RULESET, data: DATA });
+  const ev = await startSession({ id, markets: inputs, rng, now: new Date(), startCapital: capital, ruleset: RULESET, data: DATA, params: { lines: rules } });
   await saveSession(store, anchorStore, ev);
   await showSession(id);
 }
@@ -143,7 +159,10 @@ async function showSession(id) {
   const mkMap = Object.fromEntries(syms.map(s => [s, { bars: mks[s].bars, rolls: mks[s].rolls }]));
   const hs = holidaysOf(start.holidays ?? ['DE'], +events[0].ts.slice(0, 4), new Date().getUTCFullYear() + 1);
   const mode = start.params?.marginCall?.mode ?? 'deadline';
-  let cur = syms[0], lines = null;
+  // the account's pinned rules (older accounts: the chart settings); the view starts with them and may deviate
+  const acct = rulesOf(start.params?.lines ?? chartSettings), vr = rulesOf(acct);
+  let cur = syms[0], lines = null, marking = false;
+  const pins = new Set();
   let span = 250, back = 0; // visible bars, bars between the right edge and today (negative: free space after today)
 
   const canvas = h('canvas', { class: 'uat-cv', role: 'img', 'aria-label': 'Kerzenchart bis heute mit Swaplines' });
@@ -166,16 +185,43 @@ async function showSession(id) {
     fileIn.value = '';
   } });
   const chartTitle = h('h2', {});
+  // view controls as in the chart: lengths, sides, tolerance, deviation, min_ratio, marking
+  const chip = (label, pressed, onclick, attrs = {}) => h('button', { class: 'chip', 'aria-pressed': String(pressed), onclick, ...attrs }, label);
+  const tolOut = h('output', {}), ratioOut = h('output', {});
+  const tolIn = h('input', { type: 'range', min: 0, max: TOLS.length - 1, step: 1, value: TOLS.indexOf(vr.tol), 'aria-label': 'Toleranz',
+    oninput: () => { vr.tol = TOLS[+tolIn.value]; reloadLines(); } });
+  const ratioIn = h('input', { type: 'range', min: 0, max: 0.5, step: 0.01, value: vr.ratio, 'aria-label': 'min_ratio',
+    oninput: () => { vr.ratio = +ratioIn.value; render(); } });
+  const controls = h('div', { class: 'uat-controls' });
+  const rulesNote = h('p', { class: 'note' });
+  function renderControls() {
+    const toggle = (list, x) => list.includes(x) ? list.filter(y => y !== x) : [...list, x];
+    tolOut.textContent = `${vr.tol} Ticks`; ratioOut.textContent = num(vr.ratio);
+    tolIn.value = TOLS.indexOf(vr.tol); ratioIn.value = vr.ratio;
+    controls.replaceChildren(
+      h('div', { class: 'group' }, h('span', {}, 'Länge'), ...[['5', '> 5 J'], ['1', '1–5 J'], ['q', '3 M–1 J'], ['s', '< 3 M']].map(([l, t]) =>
+        chip(t, vr.lengths.includes(l), () => { vr.lengths = toggle(vr.lengths, l); render(); }))),
+      h('div', { class: 'group' }, h('span', {}, 'Seite'),
+        chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--supply)' }), 'Angebot'), vr.sides.includes('u'), () => { vr.sides = toggle(vr.sides, 'u'); render(); }),
+        chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--demand)' }), 'Nachfrage'), vr.sides.includes('l'), () => { vr.sides = toggle(vr.sides, 'l'); render(); })),
+      h('div', { class: 'group ratio' }, h('span', {}, 'Toleranz'), tolIn, tolOut),
+      h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, vr.dev === d, () => { vr.dev = d; reloadLines(); }))),
+      h('div', { class: 'group ratio' }, h('span', {}, 'min_ratio'), ratioIn, ratioOut),
+      h('div', { class: 'group' }, chip('Markieren', marking, () => { marking = !marking; render(); }),
+        pins.size ? chip('Markierungen aufheben', false, () => { pins.clear(); render(); }) : null,
+        sameRules(vr, acct) ? null : chip('Regeln des Kontos', false, () => { Object.assign(vr, rulesOf(acct)); reloadLines(); })));
+    rulesNote.textContent = `Regeln des Kontos: ${rulesText(acct)}.` + (sameRules(vr, acct) ? '' : ' Die Ansicht weicht davon ab.');
+  }
 
   frame(
     h('div', { class: 'uat-top' }, h('button', { class: 'chip', onclick: () => { clearInterval(timer); showList(); } }, '← Konten'),
       h('h2', {}, `Konto vom ${dmy(new Date(events[0].ts).toISOString().slice(0, 10))}`)),
     notice ? h('p', { class: 'uat-note warn' }, notice) : null,
-    info, banner, legChips, chartTitle,
+    info, banner, legChips, chartTitle, controls,
     h('div', { class: 'chart' }, canvas, tip, h('div', { class: 'zoombtns' },
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))), spanChips,
-    h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien), Doppelklick setzt zurück.'),
-    h('p', { class: 'note' }, `Linien wie im Chart gespeichert: Toleranz ${chartSettings.tol} Ticks, Deviation ${chartSettings.dev === '0' ? 'aus' : chartSettings.dev.replace('-', ' / +').replace(/^/, '−')}, min_ratio ${num(chartSettings.ratio)}, Längen ${chartSettings.lengths.map(l => LEN_TXT[l]).join(', ')}.`),
+    h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien), Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
+    rulesNote,
     h('section', { class: 'panel' }, h('h2', {}, 'Orders'), h('p', { class: 'help' }, 'Ordereingabe kommt in Phase 6.')),
     h('section', { class: 'panel' }, h('h2', {}, 'Sicherung'),
       h('div', { class: 'chips' },
@@ -189,7 +235,14 @@ async function showSession(id) {
       backupNote),
     h('details', { class: 'help' }, h('summary', {}, 'Protokoll'), log));
 
-  async function select(sym) { cur = sym; lines = null; render(); lines = (await loadLines(sym))?.raw ?? null; if (cur === sym) render(); }
+  async function select(sym) { cur = sym; await reloadLines(); }
+  // lines of the current market for the view's tolerance and deviation
+  async function reloadLines() {
+    const sym = cur, key = `${vr.tol}|${vr.dev}`;
+    lines = null; render();
+    const ls = await loadLines(sym, vr);
+    if (cur === sym && `${vr.tol}|${vr.dev}` === key) { lines = ls?.raw ?? null; render(); }
+  }
 
   let view = null;
   async function tick(force = false) {
@@ -221,7 +274,9 @@ async function showSession(id) {
     const leg = v.legs.find(l => l.market === cur);
     chartTitle.textContent = `${marketName(cur)} (${cur})${leg.ended ? ' – Daten zu Ende' : ''}`;
     log.replaceChildren(...events.slice(-40).reverse().map(e => h('li', {}, `${berlinTime(new Date(e.ts))} · ${eventText(e)}`)));
-    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win());
+    renderControls();
+    canvas.classList.toggle('marking', marking);
+    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins);
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
@@ -241,13 +296,30 @@ async function showSession(id) {
   canvas.addEventListener('wheel', e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoom(e.deltaY > 0 ? 1.15 : 0.87, (e.clientX - r.left) / r.width); }, { passive: false });
   canvas.addEventListener('dblclick', () => { reset(); render(); });
   let drag = null;
-  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, back }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
-  canvas.addEventListener('pointerup', () => { drag = null; canvas.classList.remove('drag'); });
+  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, back, moved: false }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
+  canvas.addEventListener('pointerup', e => {
+    // a click without moving: in marking mode toggle the nearest line (within 6 px)
+    if (drag && !drag.moved && marking && geo) {
+      const r = canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+      let best = null, bd = 6;
+      for (const sg of geo.segs) {
+        const dx = sg.x2 - sg.x1, dy = sg.y2 - sg.y1, t = Math.max(0, Math.min(1, ((px - sg.x1) * dx + (py - sg.y1) * dy) / (dx * dx + dy * dy || 1)));
+        const dist = Math.hypot(px - (sg.x1 + t * dx), py - (sg.y1 + t * dy));
+        if (dist < bd) { bd = dist; best = sg.key; }
+      }
+      if (best) { pins.has(best) ? pins.delete(best) : pins.add(best); render(); }
+    }
+    drag = null; canvas.classList.remove('drag');
+  });
   canvas.addEventListener('pointerleave', () => { tip.hidden = true; });
   canvas.addEventListener('pointermove', e => {
     if (!geo) return;
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left;
-    if (drag) { back = drag.back + Math.round((e.clientX - drag.x) / geo.xw); tip.hidden = true; render(); return; }
+    if (drag) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+      if (drag.moved) { back = drag.back + Math.round((e.clientX - drag.x) / geo.xw); tip.hidden = true; render(); }
+      return;
+    }
     const b = bars()[geo.index(x)];
     if (!b) { tip.hidden = true; return; }
     tip.replaceChildren(h('b', {}, dmy(b.d)), h('br'), `O ${num(b.o, geo.dec)}  H ${num(b.h, geo.dec)}`, h('br'), `L ${num(b.l, geo.dec)}  C ${num(b.c, geo.dec)}`);
@@ -257,7 +329,7 @@ async function showSession(id) {
   });
   reset();
   await tick(true);
-  select(cur);
+  await select(cur);
   timer = setInterval(() => tick().catch(e => console.error(e)), 30000);
 }
 
@@ -277,7 +349,7 @@ function eventText(e) {
 }
 
 // --- lines and drawing ----------------------------------------------------------------------------------------
-function draw(canvas, vb, raw, N, { a, b: last }) {
+function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set()) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -297,11 +369,15 @@ function draw(canvas, vb, raw, N, { a, b: last }) {
     if (m0 !== m1 && (m1 - 1) % every === 0) g.fillText(`${vb[j].d.slice(5, 7)}/${vb[j].d.slice(2, 4)}`, X(j) - 14, H - 6);
   }
   // swaplines known today
+  const segs = [];
   if (raw) {
-    const sel = { l: new Set(chartSettings.lengths), s: new Set(chartSettings.sides), ratio: chartSettings.ratio };
+    const sel = { l: new Set(rules.lengths), s: new Set(rules.sides), ratio: rules.ratio };
     for (const l of linesInView(raw, { asOf: day, N, sel, view: { a, b: last }, lastBar: last })) {
       const s = Math.max(l.t[0], a), e = l.b != null && l.b <= day ? l.b : last, p = j => l.p - l.m * (l.e - j);
-      g.strokeStyle = col(l.s === 'u' ? '--supply' : '--demand'); g.lineWidth = 1.4;
+      const key = `${l.s}${l.d}${l.t[0]}:${l.m}`, pinned = pins.has(key);
+      segs.push({ key, x1: X(s), y1: Y(p(s)), x2: X(e), y2: Y(p(e)) });
+      if (pinned) { g.strokeStyle = col('--fresh'); g.lineWidth = 6; g.globalAlpha = 0.45; g.setLineDash([]); g.beginPath(); g.moveTo(X(s), Y(p(s))); g.lineTo(X(e), Y(p(e))); g.stroke(); g.globalAlpha = 1; }
+      g.strokeStyle = col(l.s === 'u' ? '--supply' : '--demand'); g.lineWidth = pinned ? 2.2 : 1.4;
       g.setLineDash([]); g.beginPath(); g.moveTo(X(s), Y(p(s))); g.lineTo(X(Math.min(l.e, e)), Y(p(Math.min(l.e, e)))); g.stroke();
       if (e > l.e) { g.setLineDash([5, 4]); g.beginPath(); g.moveTo(X(Math.max(l.e, s)), Y(p(Math.max(l.e, s)))); g.lineTo(X(e), Y(p(e))); g.stroke(); }
       if (l.b === day && last === day) { g.setLineDash([]); const x = X(day), y = Y(p(day)); g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); }
@@ -319,7 +395,7 @@ function draw(canvas, vb, raw, N, { a, b: last }) {
     g.fillRect(x - bw / 2, y0, bw, Math.max(1, y1 - y0));
   }
   const dec = Math.max(0, Math.min(6, Math.ceil(-Math.log10((hi - lo) / 400))));
-  return { xw, dec, index: x => Math.max(a, Math.min(end, a + Math.floor((x - pad.l) / xw))) };
+  return { xw, dec, segs, index: x => Math.max(a, Math.min(end, a + Math.floor((x - pad.l) / xw))) };
 }
 
 // --- start ------------------------------------------------------------------------------------------------------

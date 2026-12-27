@@ -359,3 +359,12 @@ describe('Konto löschen', () => {
     assert.equal((await store.list('uat/ab/')).length, 1);
   });
 });
+
+describe('Linienregeln je Konto', () => {
+  it('werden beim Eröffnen mit den Parametern festgeschrieben', async () => {
+    const lines = { tol: 5, dev: '0.5-2', ratio: 0.15, lengths: ['q', 's'], sides: ['u', 'l'], near: 0.5 };
+    const ev = await startSession({ id: 's1', markets: inputs(), rng: () => 0.5, now: new Date(), startCapital: 50000, ruleset: 1, data: 'v3', params: { lines } });
+    assert.deepEqual(ev[0].data.params.lines, lines);
+    assert.deepEqual(ev[0].data.params.signals, DEFAULT_PARAMS.signals);
+  });
+});
