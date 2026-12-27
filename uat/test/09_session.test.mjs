@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { rollovers, settledDays, nextRollover } from '../core/calendar.mjs';
 import { DEFAULT_PARAMS, pickHiddenDate, pickLegDates, startSession, sync, upcomingPause, displayDates, sessionView,
-         listSessions, saveSession, openSession } from '../core/session.mjs';
+         listSessions, saveSession, openSession, deleteSession } from '../core/session.mjs';
 import { append, verifyChain } from '../core/log.mjs';
 import { replay, equity, margin } from '../core/state.mjs';
 import { memoryStore, anchors } from '../core/store.mjs';
@@ -329,5 +329,33 @@ describe('Alte Sitzung aus der Einzelmarkt-Zeit (Schema v2)', () => {
     assert.ok((await verifyChain(ev)).ok);
     const v = sessionView(await replay(ev), { markets: mk, events: ev, now: new Date(Date.parse(fx.events.at(-1).ts) + 3 * 86400000) });
     assert.deepEqual(v.legs.map(l => l.market), ['GC']);
+  });
+});
+
+describe('Konto löschen', () => {
+  it('Ereignisse aller Monate, Anker und Listeneintrag weg; andere Konten unberührt', async () => {
+    const store = memoryStore(), anchorStore = memoryStore();
+    const mk = id => startSession({ id, markets: inputs(), rng: seq([0.2, 0.9]), now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
+    let a = await mk('a');
+    const b = await mk('b');
+    a = await sync(a, { markets: MARKETS, now: at('2027-04-02T23:00:00+02:00') }); // two month chunks
+    await saveSession(store, anchorStore, a); await saveSession(store, anchorStore, b);
+    assert.equal((await store.list('uat/a/')).length, 2);
+    await deleteSession(store, anchorStore, 'a');
+    assert.deepEqual((await listSessions(store)).map(s => s.id), ['b']);
+    assert.deepEqual(await store.list('uat/a/'), []);
+    assert.deepEqual(await anchors(anchorStore, 'a'), []);
+    await assert.rejects(openSession(store, anchorStore, 'a'), /nicht gefunden/);
+    assert.equal((await openSession(store, anchorStore, 'b')).events.length, b.length);
+    assert.equal((await anchors(anchorStore, 'b')).at(-1), b.at(-1).hash);
+  });
+  it('Präfix trifft nur das eine Konto (a, nicht ab)', async () => {
+    const store = memoryStore(), anchorStore = memoryStore();
+    const mk = id => startSession({ id, markets: inputs(), rng: seq([0.2, 0.9]), now: at('2027-03-01T10:00:00+01:00'), startCapital: 50000, ruleset: 1, data: 'v3' });
+    await saveSession(store, anchorStore, await mk('a'));
+    await saveSession(store, anchorStore, await mk('ab'));
+    await deleteSession(store, anchorStore, 'a');
+    assert.deepEqual((await listSessions(store)).map(s => s.id), ['ab']);
+    assert.equal((await store.list('uat/ab/')).length, 1);
   });
 });

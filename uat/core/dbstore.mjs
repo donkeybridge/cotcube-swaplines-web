@@ -1,4 +1,4 @@
-// Server storage on the artifact's db capability, with the { get, set, list } interface of store.mjs: one document
+// Server storage on the artifact's db capability, with the { get, set, list, delete } interface of store.mjs: one document
 // per key in the collection "kv", the key encoded into the document id, the value wrapped as { v } (db documents
 // must be objects). Unchanged values are not written again (one write per real change).
 const COLL = 'kv';
@@ -27,6 +27,10 @@ export function dbStore(db) {
     async list(prefix) {
       const snap = await need().get();
       return snap.docs.map(d => idToKey(d.id)).filter(k => k.startsWith(prefix));
+    },
+    async delete(k) {
+      await need().doc(keyToId(k)).delete();
+      last.delete(k);
     },
   };
 }

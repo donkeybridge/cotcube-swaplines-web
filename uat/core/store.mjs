@@ -1,4 +1,4 @@
-// Storage adapters with one interface { get(key), set(key, value), list(prefix) } (values are JSON), plus event
+// Storage adapters with one interface { get(key), set(key, value), list(prefix), delete(key) } (values are JSON), plus event
 // chunks per month and the anchor history (last hash of each append, kept apart from the log).
 export function memoryStore() {
   const m = new Map();
@@ -6,6 +6,7 @@ export function memoryStore() {
     async get(k) { return m.has(k) ? structuredClone(m.get(k)) : null; },
     async set(k, v) { m.set(k, structuredClone(v)); },
     async list(prefix) { return [...m.keys()].filter(k => k.startsWith(prefix)); },
+    async delete(k) { m.delete(k); },
   };
 }
 
@@ -22,6 +23,10 @@ export function localStore(ls, ns = 'uat:') {
       try { for (let i = 0; i < (ls?.length ?? 0); i++) { const k = ls.key(i); if (k?.startsWith(ns + prefix)) out.push(k.slice(ns.length)); } } catch { /* empty */ }
       return out;
     },
+    async delete(k) {
+      if (!ls) throw new Error('Browser-Speicher nicht verfügbar');
+      try { ls.removeItem(ns + k); } catch (e) { throw new Error(`Löschen nicht möglich: ${e.message}`); }
+    },
   };
 }
 
@@ -32,6 +37,7 @@ export function serverStore(backend) {
     async get(k) { return need().get(k); },
     async set(k, v) { return need().set(k, v); },
     async list(prefix) { return need().list(prefix); },
+    async delete(k) { return need().delete(k); },
   };
 }
 
@@ -54,7 +60,7 @@ export async function loadEvents(store, session) {
   return all.sort((a, b) => a.seq - b.seq);
 }
 
-const anchorKey = session => `anchor/${session}`;
+export const anchorKey = session => `anchor/${session}`;
 export async function setAnchor(store, session, hash) {
   const list = (await store.get(anchorKey(session))) ?? [];
   if (list.at(-1) !== hash) list.push(hash);

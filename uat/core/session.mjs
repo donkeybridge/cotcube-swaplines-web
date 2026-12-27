@@ -7,7 +7,7 @@ import { append, verifyChain } from './log.mjs';
 import { apply, replay, equity, margin, checkpointDue, checkpointEvent } from './state.mjs';
 import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, prevTradingDay } from './calendar.mjs';
 import { holidays as holidaysOf } from './holidays.mjs';
-import { saveEvents, loadEvents, setAnchor, anchors } from './store.mjs';
+import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.mjs';
 import { upcast } from './migrate.mjs';
 
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
@@ -175,6 +175,14 @@ export async function saveSession(store, anchorStore, events) {
     list.push({ id, markets: start.data.legs.map(l => l.market), startCapital: start.data.startCapital, startedAt: start.ts });
     await store.set('sessions', list);
   }
+}
+
+// remove an account for good: its month chunks, its anchor history and its list entry
+export async function deleteSession(store, anchorStore, id) {
+  for (const k of await store.list(`uat/${id}/`)) await store.delete(k);
+  await anchorStore.delete(anchorKey(id));
+  const list = (await store.get('sessions')) ?? [];
+  if (list.some(x => x.id === id)) await store.set('sessions', list.filter(x => x.id !== id));
 }
 
 // load and check: the chain must be intact; the last hash must be the anchor, or an earlier one (notice)

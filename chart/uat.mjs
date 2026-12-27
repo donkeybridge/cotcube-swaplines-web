@@ -4,7 +4,7 @@
 // notices, protocol and backup. State lives in the artifact's db (server) or, without it, in this browser.
 // Orders follow in phase 6.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings } from './core.mjs';
-import { DEFAULT_PARAMS, startSession, sync, sessionView, listSessions, saveSession, openSession } from './uat/core/session.mjs';
+import { DEFAULT_PARAMS, startSession, sync, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
 import { nextRollover } from './uat/core/calendar.mjs';
@@ -92,12 +92,32 @@ async function showList(message) {
       h('tbody', {}, list.map(s => h('tr', {},
         h('td', {}, dmy(new Date(s.startedAt).toISOString().slice(0, 10))),
         h('td', {}, mkts(s.markets ?? [s.market])), h('td', { class: 'num' }, usd(s.startCapital)),
-        h('td', {}, h('button', { class: 'chip', onclick: () => showSession(s.id) }, 'Öffnen'))))))) : h('p', { class: 'uat-note' }, 'Noch kein Konto.'),
+        h('td', {}, h('div', { class: 'chips' }, h('button', { class: 'chip', onclick: () => showSession(s.id) }, 'Öffnen'), deleteButton(s, status)))))))) : h('p', { class: 'uat-note' }, 'Noch kein Konto.'),
     h('section', { class: 'panel uat-new' },
       h('h2', {}, 'Neues Konto'),
       h('label', { for: 'uat-cap' }, 'Startkapital (USD)'), cap,
       h('p', { class: 'help' }, `Märkte: ${DEFAULT_PARAMS.markets.map(s => `${marketName(s)} (${s})`).join(', ')}. Jeder Markt bekommt einen eigenen verdeckten Starttag (2010–2020), der für dich „heute“ ist. Mindestens ein Markt hat heute ein Signal, ein weiterer in den nächsten ${DEFAULT_PARAMS.signals.soonDays} Handelstagen. Das Kapital gilt für alle Märkte gemeinsam; fällt das Konto unter die Erhaltungsmargin (${num(DEFAULT_PARAMS.marginCall.maintenance * 100, 0)} % der Anfangsmargin), kommt ein Margin Call. Empfehlung: 50.000 $ oder der Betrag, mit dem du live gehen willst.`),
       start, status));
+}
+
+// delete with a question first: window.confirm where the frame shows it, else a second click on the same button
+function deleteButton(s, status) {
+  const when = dmy(new Date(s.startedAt).toISOString().slice(0, 10));
+  let armed = false;
+  const btn = h('button', { class: 'chip danger', onclick: async () => {
+    if (!armed) {
+      const t0 = Date.now();
+      let ok = false;
+      try { ok = window.confirm(`Konto vom ${when} endgültig löschen? Das lässt sich nicht rückgängig machen.`); } catch { ok = false; }
+      // a confirm that returns at once without a dialog (blocked in the frame) falls back to the second click
+      if (!ok && Date.now() - t0 < 50) { armed = true; btn.textContent = 'Wirklich löschen?'; return; }
+      if (!ok) return;
+    }
+    btn.disabled = true;
+    try { await deleteSession(store, anchorStore, s.id); await showList(`Konto vom ${when} gelöscht.`); }
+    catch (e) { status.textContent = `Nicht gelöscht: ${e.message}`; btn.disabled = false; }
+  } }, 'Löschen');
+  return btn;
 }
 
 async function newSession(capital) {

@@ -23,8 +23,9 @@ function fakeDb() {
             async get() { return snap(id, docs.get(full)); },
             async set(data) {
               if (typeof data !== 'object' || Array.isArray(data)) throw { code: 'invalid_argument' };
-              writes.push(full); docs.set(full, structuredClone(data));
-            },
+  writes.push(full); docs.set(full, structuredClone(data));
+},
+async delete() { writes.push(`-${full}`); docs.delete(full); },
           };
         },
         async get() {
@@ -69,7 +70,16 @@ describe('dbStore', () => {
     assert.deepEqual((await loadEvents(s, 's1')).map(e => e.hash), ev.map(e => e.hash));
     assert.deepEqual(await anchors(s, 's1'), [ev.at(-1).hash]);
   });
-  it('ohne db: klarer Fehler', async () => {
+it('delete entfernt das Dokument; danach wird derselbe Wert wieder geschrieben', async () => {
+  const db = fakeDb(), s = dbStore(db);
+  await s.set('uat/a/2027-03', [1]);
+  await s.delete('uat/a/2027-03');
+  assert.equal(await s.get('uat/a/2027-03'), null);
+  assert.deepEqual(await s.list('uat/'), []);
+  await s.set('uat/a/2027-03', [1]);
+  assert.deepEqual(await s.get('uat/a/2027-03'), [1]);
+});
+it('ohne db: klarer Fehler', async () => {
     const s = dbStore(null);
     await assert.rejects(s.get('k'), /Server-Speicher/);
   });
