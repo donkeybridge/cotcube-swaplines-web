@@ -4,6 +4,23 @@ Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge obe
 
 ## UAT
 
+### Termine für Marktdaten je Kontrakt ankündigen und verkünden (2026-12-27)
+Statt eines historischen Wochentags: Der Spielleiter kündigt für jeden Kontrakt einer Sitzung die anstehenden
+Veröffentlichungen an („in 2 Handelstagen: EIA-Lagerdaten“) und meldet nach der Veröffentlichung das Ergebnis
+(Zahl, Erwartung, Vorwert), ohne das historische Datum zu verraten. Angabe immer in Handelstagen relativ zu heute.
+Den historischen Wochentag selbst anzuzeigen wurde verworfen.
+
+Fehlt noch: ein historischer Veröffentlichungskalender mit Datum, Uhrzeit und Werten (so wie damals bekannt), je Markt:
+- alle: COT (freitags, Stand Dienstag; liegt als cot_net.json schon vor), FOMC, Arbeitsmarktbericht, CPI
+- Energie (CL, HO, RB, NG): EIA-Ölbestände (mittwochs), EIA-Erdgasspeicher (donnerstags), API, OPEC-Treffen
+- Getreide/Ölsaaten (ZC, ZS, ZW, KE, ZL, ZM): WASDE, Crop Progress, Grain Stocks, Prospective Plantings, Acreage
+- Vieh (HE, LE, GF): Hogs & Pigs, Cattle on Feed
+- Softs (CC, KC, SB, CT, OJ): WASDE (Baumwolle, Zucker), ICO/ICCO, Mahlzahlen
+- Metalle (GC, SI, HG, PL, PA): Fed, CPI, Arbeitsmarkt, China-Daten
+- Währungen/Zinsen/Indizes: Notenbanksitzungen, BIP, CPI, Arbeitsmarkt, Anleiheauktionen
+Quellen prüfen: ALFRED (FRED mit Datenständen zum Veröffentlichungstag), USDA-Archive (NASS, WASDE), EIA-API.
+Gehört zum Berater (Phase 8); die Ankündigung im Spielleiter-Banner kann früher kommen.
+
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
 Vorschlag:
