@@ -27,6 +27,8 @@ Fehlt noch: ein historischer Veröffentlichungskalender mit Datum, Uhrzeit und W
 - Metalle (GC, SI, HG, PL, PA): Fed, CPI, Arbeitsmarkt, China-Daten
 - Währungen/Zinsen/Indizes: Notenbanksitzungen, BIP, CPI, Arbeitsmarkt, Anleiheauktionen
 Quellen prüfen: ALFRED (FRED mit Datenständen zum Veröffentlichungstag), USDA-Archive (NASS, WASDE), EIA-API.
+Entschieden (2026-12-27): Für das UAT werden die Marktdaten für alle Märkte einmal gezogen und mit Datum
+vorgehalten (Termine und Werte). Für den Live-Betrieb wird das anders gebaut.
 Gehört zum Berater (Phase 8); die Ankündigung im Spielleiter-Banner kann früher kommen.
 
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
