@@ -10,6 +10,14 @@ Veröffentlichungen an („in 2 Handelstagen: EIA-Lagerdaten“) und meldet nach
 (Zahl, Erwartung, Vorwert), ohne das historische Datum zu verraten. Angabe immer in Handelstagen relativ zu heute.
 Den historischen Wochentag selbst anzuzeigen wurde verworfen.
 
+Kritikalität je Veröffentlichung: 1 = niedrig, 2 = mittel, 3 = hoch. Stufe 2 und 3 erscheinen als Kalender, der
+jeweils zum Tag veröffentlicht wird (Vorschau auf die nächsten Handelstage, Ergebnis nach der Veröffentlichung).
+Claude führt den Kalender (Auswahl, Einstufung, Werte), damit der User das eigentliche Datum nie sieht; die Seite
+zeigt nur „heute“, „morgen“, „in N Handelstagen“.
+Einstufung (Vorschlag, mit dem User abzustimmen): 3 z. B. FOMC, Arbeitsmarktbericht, CPI, WASDE (Getreide, Softs),
+EIA-Öl (CL, HO, RB), EIA-Erdgasspeicher (NG), Hogs & Pigs (HE), Cattle on Feed (LE, GF), Notenbankentscheid der
+jeweiligen Währung; 2 z. B. BIP, PPI, Einzelhandel, ISM, Erstanträge, Crop Progress, Grain Stocks, API, COT.
+
 Fehlt noch: ein historischer Veröffentlichungskalender mit Datum, Uhrzeit und Werten (so wie damals bekannt), je Markt:
 - alle: COT (freitags, Stand Dienstag; liegt als cot_net.json schon vor), FOMC, Arbeitsmarktbericht, CPI
 - Energie (CL, HO, RB, NG): EIA-Ölbestände (mittwochs), EIA-Erdgasspeicher (donnerstags), API, OPEC-Treffen
