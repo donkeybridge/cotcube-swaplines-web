@@ -14,7 +14,9 @@ require 'fileutils'
 OUT = ENV.fetch('OUT', '/var/cotcube/swaplines')
 MONTHS = 'FGHJKMNQUVXZ'
 FileUtils.mkdir_p("#{OUT}/series")
-symbols = CSV.read('/usr/local/etc/cotcube/symbols.csv').map { |r| { id: r[0], sym: r[1], tick: r[6].to_f, type: r[9] } }
+SYMBOLS = ENV.fetch('SYMBOLS', '/usr/local/etc/cotcube/symbols.csv')
+BARDATA = ENV.fetch('BARDATA', '/var/cotcube/bardata/daily')
+symbols = CSV.read(SYMBOLS).map { |r| { id: r[0], sym: r[1], tick: r[6].to_f, type: r[9] } }
 contracts = JSON.parse(File.read(File.join(__dir__, 'contracts.json')))
 TICK_FIX = { 'SB' => 0.01, 'KC' => 0.05, 'CT' => 0.01, 'J6' => 0.00005 }
 wanted = ARGV.empty? ? %w[A6 B6 D6 E6 J6 M6 N6 R6 S6 T6 DX ES NQ QR YM EW VI GE ZN ZT ZF TN ZL ZM ZS ZC ZW KE CC KC CT SB GC PL PA SI HE GF LE HG DL BJ OJ LS CL HO NG RB] : ARGV
@@ -32,7 +34,7 @@ end
 
 usability = []
 symbols.select { |s| wanted.include?(s[:sym]) }.each do |s|
-  file = "/var/cotcube/bardata/daily/#{s[:id]}/continuous.csv"
+  file = "#{BARDATA}/#{s[:id]}/continuous.csv"
   next warn("#{s[:sym]}: keine Kurse") unless File.exist?(file)
   tick = TICK_FIX[s[:sym]] || s[:tick]
   rule = contracts.dig(s[:sym], 'roll')
@@ -43,6 +45,8 @@ symbols.select { |s| wanted.include?(s[:sym]) }.each do |s|
     by_date[d][c] = [o.to_f, h.to_f, l.to_f, cl.to_f, v.to_i]
   end
   days = by_date.keys.sort
+  last_seen = {}
+  days.each { |d| by_date[d].each_key { |c| last_seen[c] = d } }
   # trading-day index of the roll day for a held contract: offset relative to the last trading day of the month
   # before its contract month
   roll_index = lambda do |code|
@@ -52,7 +56,7 @@ symbols.select { |s| wanted.include?(s[:sym]) }.each do |s|
     last && last + rule['offset']
   end
 
-  held = nil; raw = []; seg = 0; ratios = []; rolls = 0; roll_at = nil
+  held = nil; raw = []; prev = {}; seg = 0; ratios = []; rolls = 0; roll_at = nil
   days.each_with_index do |d, i|
     day = by_date[d]
     if held.nil?
@@ -63,13 +67,23 @@ symbols.select { |s| wanted.include?(s[:sym]) }.each do |s|
     else
       nxt = if rule
               n = next_in_cycle(held, rule['cycle'], ym)
+              if day[held].nil? && day[n].nil? && d > last_seen[held]
+                # held contract expired and the next one of the cycle is missing in the data: bridge with the most
+                # liquid later one
+                later = day.select { |c, _| rule['cycle'].include?(c[-3]) && (ym.(c) <=> ym.(held)) == 1 }
+                gap = later.max_by { |_, b| b[4] }&.first
+                warn "#{s[:sym]} #{d}: #{n} fehlt, weiter mit #{gap}" if gap
+                n = gap || n
+              end
               (roll_at && i >= roll_at && day[n]) || day[held].nil? ? n : nil
             else
               ml = day.max_by { |_, b| b[4] }[0]
               ml != held || day[held].nil? ? ml : nil
             end
       if nxt && day[nxt]
-        ratios << (day[held] ? day[nxt][3] / day[held][3] : 1.0)
+        # without a bar of the held contract today: ratio from the last day both traded
+        both = day[held] ? day : prev
+        ratios << (both[held] && both[nxt] ? both[nxt][3] / both[held][3] : 1.0)
         seg += 1; rolls += 1
         held = nxt
         roll_at = rule && roll_index.(held)
@@ -78,6 +92,7 @@ symbols.select { |s| wanted.include?(s[:sym]) }.each do |s|
       end
     end
     raw << [d, held, *day[held], seg]
+    prev = day
   end
   factor = Array.new(seg + 1, 1.0)
   (seg - 1).downto(0) { |i| factor[i] = factor[i + 1] * ratios[i] }

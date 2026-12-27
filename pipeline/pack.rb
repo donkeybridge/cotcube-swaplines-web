@@ -1,17 +1,18 @@
 # Packs the results of one market for the chart:
 #   market_<S>.json     bars (adjusted), rolls with adjustment factor, contract data, meta
 #   v2/lines_<S>_<dev>.txt   per-tolerance format: line 1 = JSON header {v, tols, n}, then one line per tolerance
-#                            (base64 of gzipped JSON {n, l}) in header order, so one tolerance decodes on its own
+#                            (base64 of gzipped JSON {n, l}) in header order, so one tolerance decodes on its own;
+#                            slope in ticks per day with 3 decimals (error < 1 tick over 1250 days; keeps a version under 256 MB)
 #   lines_<S>_<dev>.txt      old format (base64 of gzipped JSON of all tolerances), kept until the chart reads v2
 # Usage: ruby pack.rb <SYM> <dest>
 require "csv"; require "json"; require "zlib"; require "base64"; require "fileutils"
-OUT = ENV.fetch("OUT", "/tmp/swaptest/all"); SER = ENV.fetch("SER", "/var/cotcube/swaplines/series"); BARDATA = "/var/cotcube/bardata/daily"
+OUT = ENV.fetch("OUT", "/tmp/swaptest/all"); SER = ENV.fetch("SER", "/var/cotcube/swaplines/series"); BARDATA = ENV.fetch("BARDATA", "/var/cotcube/bardata/daily")
 TICK_FIX = { "SB" => 0.01, "KC" => 0.05, "CT" => 0.01, "J6" => 0.00005 }
 CAT_DE = { "currencies" => "Währungen", "energies" => "Energie", "grains" => "Getreide", "indices" => "Indizes",
            "interest" => "Zinsen", "meats" => "Fleisch", "metals" => "Metalle", "softs" => "Softs" }
 TOLS = [1, 2, 5, 10, 20, 50]
 use = CSV.read("#{SER}/../usability.csv", headers: true).to_h { |r| [r["symbol"], r] }
-symbols = CSV.read("/usr/local/etc/cotcube/symbols.csv").to_h { |r| [r[1], r] }
+symbols = CSV.read(ENV.fetch("SYMBOLS", "/usr/local/etc/cotcube/symbols.csv")).to_h { |r| [r[1], r] }
 contracts = JSON.parse(File.read(File.join(__dir__, "contracts.json")))
 sig = ->(x, n) { x.zero? ? 0.0 : x.round(n - 1 - Math.log10(x.abs).floor) }
 
@@ -51,7 +52,7 @@ File.write("#{dest}/market_#{sym}.json", JSON.generate(meta.merge(bars: bars, ro
     next unless File.exist?(f)
     j = JSON.parse(File.read(f))
     # compact: [side+dir, touches as first index + deltas, slope in ticks per day, break - last touch]; last touch = detection day, anchor = bar high/low there
-    out[t] = { n: j["lines"].size, l: j["lines"].map { |l| tt = l["t"]; [l["s"] + l["d"], [tt[0]] + tt.each_cons(2).map { |a, b| b - a }, (l["m"] / tick).round(4), l["b"] && l["b"] - tt.last] } }
+    out[t] = { n: j["lines"].size, l: j["lines"].map { |l| tt = l["t"]; [l["s"] + l["d"], [tt[0]] + tt.each_cons(2).map { |a, b| b - a }, (l["m"] / tick).round(3), l["b"] && l["b"] - tt.last] } }
   end
   File.write("#{dest}/lines_#{sym}_#{dev}.txt", Base64.strict_encode64(Zlib.gzip(JSON.generate(out), level: 9)))
   header = { v: 2, tols: out.keys, n: out.transform_values { |s| s[:n] } }
