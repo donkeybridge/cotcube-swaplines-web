@@ -1,4 +1,4 @@
-# UAT-Fundament (Phase 4)
+# UAT-Fundament (Phase 4) und Sitzungen (Phase 5)
 
 Reine Module ohne Oberfläche, lauffähig im Browser und unter node (keine Abhängigkeiten, SHA-256 über WebCrypto).
 Tests: `node --test 'uat/test/*.test.mjs'`
@@ -11,7 +11,8 @@ Tests: `node --test 'uat/test/*.test.mjs'`
 | `core/state.mjs` | Kontostand, Position, Orders, Stash, Tag aus dem Protokoll; Kontrollpunkte pro Monat; Migration mit neuem Kontrollpunkt |
 | `core/store.mjs` | Speicher-Schnittstelle `{ get, set, list }`: Arbeitsspeicher, localStorage, Server (Platzhalter bis Phase 5); Monatsstücke `uat/<Sitzung>/<JJJJ-MM>`; Anker-Historie |
 | `core/backup.mjs` | Sicherung `SWB1:` + base64(gzip(JSON)); Import prüft Format, Kette und Anker |
-| `core/calendar.mjs` | Berliner Zeit, Sperrfenster 15:30–22:30, abgerechnete echte Handelstage (neue Kerze ab 22:30), historische Pause 24.12.–01.01. |
+| `core/calendar.mjs` | Berliner Zeit, Sperrfenster 15:30–22:30, abgerechnete echte Handelstage (neue Kerze ab 22:30), historische Pause 24.12.–01.01.; Zeitpunkte der neuen Kerzen (`rollovers`), letzter abgerechneter echter Handelstag |
+| `core/session.mjs` | Sitzungen (Phase 5): verdeckter Zufallsstarttag 2010–2020 (320 Tage Vorlauf), `sync` hängt pro vergangenem 22:30 eine Kerze an (vor der Pause: Einstiegsorders löschen, Pause in Nullzeit), Kontrollpunkt pro echtem Monat, Datumsanzeige als echte Kalendertage rückwärts ab heute, Sitzungsansicht, Sitzungsliste, Speichern mit Anker, Öffnen mit Ketten- und Ankerprüfung |
 
 Ereignistypen: `session.start`, `order.place`, `order.modify`, `order.cancel`, `order.stash`, `order.restore`,
 `order.autocancel` (Spielleiter vor der Pause), `fill`, `day.settle`, `pause.skip`, `ruleset.change`, `checkpoint`.

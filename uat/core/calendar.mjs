@@ -29,7 +29,42 @@ export function settledDays(start, now, { cutoff = '22:30', holidays = [] } = {}
   return n;
 }
 
-export const inPause = ymd => { const md = ymd.slice(5); return md >= '12-24' || md <= '01-01'; };
+// moment of `cutoff` Berlin time on calendar day ymd (CET or CEST, whichever gives that local time)
+function cutoffAt(ymd, cutoff) {
+  for (const off of [1, 2]) {
+    const t = new Date(Date.parse(`${ymd}T${cutoff}:00Z`) - off * 3600000), b = berlin(t);
+    if (b.ymd === ymd && b.hm === cutoff) return t;
+  }
+  throw new Error(`keine Uhrzeit ${cutoff} am ${ymd}`);
+}
+
+// the cutoffs counted by settledDays, as Dates (one new candle each)
+export function rollovers(start, now, { cutoff = '22:30', holidays = [] } = {}) {
+  const out = [], s = berlin(start), nb = berlin(now);
+  for (let t = Date.parse(s.ymd + 'T12:00:00Z'); t <= now.getTime() + 86400000; t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10), b = { ...berlin(new Date(t)), ymd: day };
+    if (!isTradingDay(b, holidays)) continue;
+    if (day === s.ymd && s.hm >= cutoff) continue;
+    if (day < nb.ymd || (day === nb.ymd && nb.hm >= cutoff)) out.push(cutoffAt(day, cutoff));
+  }
+  return out;
+}
+
+// last real trading day whose cutoff has passed at `now`, and the trading day before a given one
+export function lastSettledDay(now, { cutoff = '22:30', holidays = [] } = {}) {
+  const b = berlin(now);
+  return isTradingDay(b, holidays) && b.hm >= cutoff ? b.ymd : prevTradingDay(b.ymd, holidays);
+}
+export function prevTradingDay(ymd, holidays = []) {
+  let t = Date.parse(ymd + 'T12:00:00Z');
+  for (;;) {
+    t -= 86400000;
+    const d = new Date(t), w = d.getUTCDay(), s = d.toISOString().slice(0, 10);
+    if (w >= 1 && w <= 5 && !holidays.includes(s)) return s;
+  }
+}
+
+export const inPause =ymd => { const md = ymd.slice(5); return md >= '12-24' || md <= '01-01'; };
 
 // move n counted historic trading days forward; days in the pause window are passed in zero time and reported
 export function advanceHistoric(bars, i, n) {
