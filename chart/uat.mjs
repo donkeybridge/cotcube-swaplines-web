@@ -179,6 +179,7 @@ async function showSession(id) {
   const pins = new Set();
   let counterGrey = chartSettings.counterGrey !== false;
   let span = 250, back = 0; // visible bars, bars between the right edge and today (negative: free space after today)
+  let yOff = 0; // vertical shift of the price window, in visible price ranges (dragging up shows higher prices)
 
   const canvas = h('canvas', { class: 'uat-cv', role: 'img', 'aria-label': 'Kerzenchart bis heute mit Swaplines' });
   const tip = h('div', { class: 'tip', hidden: true });
@@ -186,7 +187,7 @@ async function showSession(id) {
   const legChips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Markt' });
   const spans = [[63, '3 M'], [125, '6 M'], [250, '1 J'], [500, '2 J']];
   const spanChips = h('div', { class: 'chips' }, spans.map(([n, t]) => h('button', { class: 'chip', 'aria-pressed': String(n === span), onclick: e => {
-    span = n; back = -Math.round(n * 0.15); spanChips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === e.target))); render();
+    span = n; back = -Math.round(n * 0.15); yOff = 0; spanChips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === e.target))); render();
   } }, t)));
   const backupNote = h('p', { class: 'uat-note', role: 'status' });
   const fileIn = h('input', { type: 'file', accept: '.swb,.txt', hidden: true, onchange: async () => {
@@ -335,7 +336,7 @@ async function showSession(id) {
     banner, h('div', { class: 'uat-row' }, legChips, spanChips), controls,
     h('div', { class: 'chart' }, canvas, tip, h('div', { class: 'zoombtns' },
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
-    h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien), Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
+    h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt waagerecht (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien) und senkrecht, Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
     rulesNote,
     orderPanel,
     h('section', { class: 'panel' }, h('h2', {}, 'Sicherung'),
@@ -384,7 +385,7 @@ async function showSession(id) {
     renderControls();
     renderOrders(v);
     canvas.classList.toggle('marking', marking);
-    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey, v.orders.filter(o => o.market === cur));
+    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey, v.orders.filter(o => o.market === cur), yOff);
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
@@ -396,7 +397,7 @@ async function showSession(id) {
     const b = day - back;
     return { a: b - span + 1, b };
   };
-  const reset = () => { span = 250; back = -Math.round(span * 0.15); };
+  const reset = () => { span = 250; back = -Math.round(span * 0.15); yOff = 0; };
   const zoom = (f, at = 0.5) => {
     const { a, b } = win(), keep = a + (b - a) * at, n = Math.round(span * f);
     span = n; back = bars().length - 1 - Math.round(keep + (n - 1) * (1 - at)); render();
@@ -404,7 +405,7 @@ async function showSession(id) {
   canvas.addEventListener('wheel', e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoom(e.deltaY > 0 ? 1.15 : 0.87, (e.clientX - r.left) / r.width); }, { passive: false });
   canvas.addEventListener('dblclick', () => { reset(); render(); });
   let drag = null;
-  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, back, moved: false }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
+  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, back, yOff, moved: false }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
   canvas.addEventListener('pointerup', e => {
     // a click without moving: in marking mode toggle the nearest line (within 6 px)
     if (drag && !drag.moved && marking && geo) {
@@ -425,7 +426,11 @@ async function showSession(id) {
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left;
     if (drag) {
       if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
-      if (drag.moved) { back = drag.back + Math.round((e.clientX - drag.x) / geo.xw); tip.hidden = true; render(); }
+      if (drag.moved) {
+        back = drag.back + Math.round((e.clientX - drag.x) / geo.xw);
+        yOff = drag.yOff + (e.clientY - drag.y) / geo.ph;
+        tip.hidden = true; render();
+      }
       return;
     }
     const b = bars()[geo.index(x)];
@@ -460,7 +465,7 @@ function eventText(e) {
 }
 
 // --- lines and drawing ----------------------------------------------------------------------------------------
-function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = []) {
+function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = [], yOff = 0) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -469,6 +474,7 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), count
   const end = Math.min(last, day), vis = vb.slice(a, end + 1);
   let lo = Math.min(...vis.map(b => b.l)), hi = Math.max(...vis.map(b => b.h));
   const m = (hi - lo) * 0.06 || 1; lo -= m; hi += m;
+  const sh = (hi - lo) * yOff; lo += sh; hi += sh; // manual vertical shift
   const xw = (W - pad.l - pad.r) / span, X = j => pad.l + (j - a + 0.5) * xw, Y = p => pad.t + (hi - p) / (hi - lo) * (H - pad.t - pad.b);
   // grid and price axis
   g.font = '11px "IBM Plex Mono", monospace'; g.fillStyle = col('--ink-3'); g.strokeStyle = col('--grid'); g.lineWidth = 1;
@@ -480,6 +486,8 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), count
     const m0 = +vb[j - 1].d.slice(5, 7), m1 = +vb[j].d.slice(5, 7);
     if (m0 !== m1 && (m1 - 1) % every === 0) g.fillText(`${vb[j].d.slice(5, 7)}/${vb[j].d.slice(2, 4)}`, X(j) - 14, H - 6);
   }
+  // lines, orders and candles stay inside the plot area (also when shifted vertically)
+  g.save(); g.beginPath(); g.rect(pad.l, pad.t, W - pad.l - pad.r, H - pad.t - pad.b); g.clip();
   // swaplines known today
   const segs = [];
   if (raw) {
@@ -521,8 +529,9 @@ for (const o of orders) for (const [px, tag] of [[o.price, o.type === 'limit' ? 
     const bw = Math.max(1, xw * 0.6), y0 = Y(Math.max(b.o, b.c)), y1 = Y(Math.min(b.o, b.c));
     g.fillRect(x - bw / 2, y0, bw, Math.max(1, y1 - y0));
   }
+  g.restore();
   const dec = Math.max(0, Math.min(6, Math.ceil(-Math.log10((hi - lo) / 400))));
-  return { xw, dec, segs, index: x => Math.max(a, Math.min(end, a + Math.floor((x - pad.l) / xw))) };
+  return { xw, dec, segs, ph: H - pad.t - pad.b, index: x => Math.max(a, Math.min(end, a + Math.floor((x - pad.l) / xw))) };
 }
 
 // --- start ------------------------------------------------------------------------------------------------------
