@@ -4,9 +4,12 @@
 // order cancels its group, and when two of a group would fill in the same bar the one nearer to the open wins.
 // A line order follows a line: after each candle its price is set to the line's value for the next day ± offset.
 import { append } from './log.mjs';
-import { isOrderLocked } from './calendar.mjs';
+import { isOrderLocked, inPause } from './calendar.mjs';
 
 export const TYPES = ['market', 'limit', 'stop', 'stopLimit', 'line'];
+// validity when none is given: 10 candles. There is no "until cancelled": every order ends with its contract at the
+// latest ({ days: null } = until the contract ends) and has to be placed again in the next one.
+export const DEFAULT_VALIDITY = { days: 10 };
 const EPS = 1e-9;
 
 // value of a line { p, m, e, log } on bar j (log: p and m in ln units)
@@ -42,7 +45,7 @@ export function validate(order, state) {
   if (['limit', 'stop', 'stopLimit'].includes(o.type) && !(o.price > 0)) throw new Error('Preis fehlt');
   if (o.type === 'stopLimit' && !(o.limit > 0)) throw new Error('Limit fehlt');
   if (o.type === 'line' && !(o.line && Number.isFinite(o.line.p) && Number.isFinite(o.line.m) && Number.isInteger(o.line.e))) throw new Error('Linie fehlt');
-  const v = o.validity ?? { days: null };
+  const v = o.validity ?? DEFAULT_VALIDITY;
   if (v.days != null && !(Number.isInteger(v.days) && v.days >= 1)) throw new Error('Gültigkeit: mindestens ein Handelstag');
 }
 
@@ -53,12 +56,13 @@ export function linePriceFor(order, day, tick) {
 }
 
 // new order: checks the lock window and the fields, then appends order.place. validity { days: n } = valid for the next
-// n candles of its market (1 = only the next one), { days: null } = until cancelled.
+// n candles of its market (1 = only the next one), { days: null } = until the contract ends; no validity = 10 candles.
+// The contract end itself is enforced by the session (contractEnds), for every order.
 export async function placeOrder(events, state, { order, now, holidays = [] }) {
   if (isOrderLocked(now, { holidays })) throw new Error('Ordereingabe gesperrt (15:30–22:30)');
   if (state.orders[order.id] || state.stash[order.id]) throw new Error(`Order ${order.id} gibt es schon`);
   validate(order, state);
-  const leg = state.legs[order.market], v = order.validity ?? { days: null };
+  const leg = state.legs[order.market], v = order.validity ?? DEFAULT_VALIDITY;
   const data = { ...order, validity: v, placedDay: leg.day, expires: v.days == null ? null : leg.day + v.days };
   if (order.type === 'line') data.price = linePriceFor(order, leg.day, leg.tick ?? 0);
   return append(events, { session: events[0].session, ts: now.toISOString(), type: 'order.place', data });
@@ -114,4 +118,28 @@ export function afterBar(state, market, day) {
     if (o.type === 'line') out.push({ type: 'order.modify', data: { id: o.id, price: linePriceFor(o, day, tick), auto: true } });
   }
   return out;
+}
+
+// rolls: [[first date of the contract, from, to, factor], ...]. True when a new contract starts after bar i, up to and
+// including bar j (j may lie beyond skipped pause days).
+export function rollBetween(bars, rolls, i, j) {
+  if (!rolls?.length || j <= i) return false;
+  const a = bars[i].d, b = bars[j].d;
+  return rolls.some(r => r[0] > a && r[0] <= b);
+}
+
+// the last candle before a roll: every order of the market, standing or parked, ends with its contract
+export function contractEnds(state, market) {
+  return [...Object.values(state.orders), ...Object.values(state.stash)].filter(o => o.market === market)
+    .map(o => ({ type: 'order.autocancel', data: { id: o.id, reason: 'Kontraktende' } }));
+}
+
+// candles an order placed after bar `day` can still see: from the next bar up to the last bar of that bar's contract
+// (days of the holiday pause are skipped in the game and not counted)
+export function candlesToContractEnd(bars, rolls, day) {
+  if (day + 1 >= bars.length) return 0;
+  const start = bars[day + 1].d, next = (rolls ?? []).find(r => r[0] > start);
+  let n = 0;
+  for (let k = day + 1; k < bars.length && (!next || bars[k].d < next[0]); k++) if (!inPause(bars[k].d)) n++;
+  return n;
 }

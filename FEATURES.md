@@ -4,6 +4,15 @@ Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge obe
 
 ## UAT
 
+### Positionen bewusst rollen (2026-12-28)
+Orders enden schon mit ihrem Kontrakt (umgesetzt). Positionen sollen ebenso bewusst gerollt werden, statt mit der
+durchlaufenden Kursreihe stillschweigend mitzulaufen:
+- vor dem Kontraktwechsel Hinweis im Konto (Resttage), am Wechsel ohne Rollen: Position schließen oder Regel festlegen
+- Rollen als eigene Aktion: alter Kontrakt raus, neuer rein, Kosten (Gebühr beider Seiten) und Preisabstand im Protokoll
+- **Stop-Abstand:** ein Schutz-Stop vom alten Kontrakt bedeutet im neuen einen anderen Kurs (Preisabstand zwischen den
+  Kontrakten). Darauf hinweisen, sobald es relevant wird: beim Rollen einer Position, die einen Stop hatte, oder wenn
+  eine Ausstiegsorder mit dem Kontrakt endet, während die Position bleibt
+
 ### Live: Spieldatum = echtes Datum (2026-12-28)
 Erreicht ein Markt eines Kontos das Ende der Daten (Spieldatum = echtes Datum, Handel gegen Live-Daten), gibt es an
 Samstagen, Sonn- und Feiertagen keine neuen Kurse. Abfangen:

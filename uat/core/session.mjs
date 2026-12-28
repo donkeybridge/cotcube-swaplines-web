@@ -9,7 +9,7 @@ import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, pre
 import { holidays as holidaysOf } from './holidays.mjs';
 import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.mjs';
 import { upcast } from './migrate.mjs';
-import { processBar, afterBar } from './orders.mjs';
+import { processBar, afterBar, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
 
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
 
@@ -113,6 +113,9 @@ export async function sync(events, { markets, now }) {
       for (const x of processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
       await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: factorOn(markets[l.market].rolls, b.d) } });
       for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
+      // last candle of the contract: whatever still stands ends with it (orders are rolled consciously)
+      const n = advanceHistoric(bars, i, 1).i;
+      if (rollBetween(bars, markets[l.market].rolls, i, n)) for (const x of contractEnds(s, l.market)) await add(ts, x.type, x.data);
     }
     if (pending) {
       const short = equity(s, opens) < margin(s, opens).maintenance;
@@ -153,7 +156,7 @@ export function sessionView(state, { markets, events, now }) {
   const legs = start.data.legs.map(l => {
     const bars = markets[l.market].bars, leg = state.legs[l.market], labels = displayDates(bars, leg.day, { now, holidays: hs });
     return { market: l.market, position: { ...leg.position }, pauseIn: upcomingPause(bars, leg.day),
-      ended: advanceHistoric(bars, leg.day, 1).i === leg.day,
+      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: candlesToContractEnd(bars, markets[l.market].rolls, leg.day),
       bars: bars.slice(0, leg.day + 1).map((b, j) => ({ d: labels[j], o: b.o, h: b.h, l: b.l, c: b.c })) };
   });
   const eq = equity(state), m = margin(state);

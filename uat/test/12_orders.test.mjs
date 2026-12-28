@@ -2,7 +2,7 @@
 // orders processed by sync with each new candle (fills before the candle, expiry and line moves after it).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { check, validate, placeOrder, modifyOrder, cancelOrder, processBar, afterBar, linePrice } from '../core/orders.mjs';
+import { check, validate, placeOrder, modifyOrder, cancelOrder, processBar, afterBar, linePrice, candlesToContractEnd, rollBetween } from '../core/orders.mjs';
 import { sync, DEFAULT_PARAMS } from '../core/session.mjs';
 import { append } from '../core/log.mjs';
 import { replay } from '../core/state.mjs';
@@ -113,7 +113,8 @@ describe('Orders im Ablauf (sync)', () => {
     await assert.rejects(placeOrder(ev, s, { order, now: LOCKED }), /gesperrt/);
     const e = await placeOrder(ev, s, { order, now: FREE });
     assert.equal(e.type, 'order.place');
-    assert.equal(e.data.expires, null);
+    assert.deepEqual(e.data.validity, { days: 10 }, 'ohne Angabe: 10 Handelstage');
+    assert.equal(e.data.expires, s.legs.GC.day + 10);
   });
   it('Market-Order wird mit der nächsten Kerze zum Open gefüllt, Gebühr je Kontrakt', async () => {
     let ev = await session();
@@ -159,5 +160,47 @@ describe('Orders im Ablauf (sync)', () => {
     assert.equal((await replay(ev)).orders.o1.price, 99998);
     ev.push(await cancelOrder(ev, await replay(ev), { id: 'o1', now: FREE }));
     assert.deepEqual(Object.keys((await replay(ev)).orders), []);
+  });
+});
+
+describe('Gültigkeit: 10 Tage Voreinstellung, Ende mit dem Kontrakt', () => {
+  // roll on Fri 2018-03-09: 06., 07., 08.03. are the last candles of the old contract
+  const ROLL = { GC: { bars: BARS, rolls: [['2014-01-01', null, 'GCG14', 1], ['2018-03-09', 'GCG14', 'GCJ18', 1]] } };
+  const place = async (ev, order) => { ev.push(await placeOrder(ev, await replay(ev), { order: { market: 'GC', side: 'buy', type: 'stop', qty: 1, price: 99999, ...order }, now: FREE })); };
+  it('ohne Angabe: steht nach 9 Kerzen noch, nach der 10. abgelaufen', async () => {
+    let ev = await session();
+    await place(ev, { id: 'o1' });
+    ev = await sync(ev, { markets: MK, now: at('2027-03-11T23:00:00+01:00') });
+    assert.ok((await replay(ev)).orders.o1, 'nach 9 Kerzen noch da');
+    ev = await sync(ev, { markets: MK, now: at('2027-03-12T23:00:00+01:00') });
+    assert.deepEqual(ev.find(e => e.type === 'order.cancel').data, { id: 'o1', reason: 'abgelaufen' });
+  });
+  it('am letzten Tag des Kontrakts enden alle Orders, auch mit Resttagen und „bis Kontraktende“', async () => {
+    let ev = await session();
+    await place(ev, { id: 'a', validity: { days: 20 } });
+    await place(ev, { id: 'b', validity: { days: null } });
+    ev = await sync(ev, { markets: ROLL, now: at('2027-03-02T23:00:00+01:00') });
+    assert.deepEqual(Object.keys((await replay(ev)).orders).sort(), ['a', 'b'], 'vor dem letzten Tag noch da');
+    ev = await sync(ev, { markets: ROLL, now: at('2027-03-03T23:00:00+01:00') });
+    const c = ev.filter(e => e.type === 'order.autocancel');
+    assert.deepEqual(c.map(e => e.data), [{ id: 'a', reason: 'Kontraktende' }, { id: 'b', reason: 'Kontraktende' }]);
+    assert.equal(BARS[ev.filter(e => e.type === 'day.settle').at(-1).data.i].d, '2018-03-08');
+    assert.deepEqual((await replay(ev)).orders, {});
+  });
+  it('geparkte Orders enden ebenfalls mit dem Kontrakt', async () => {
+    let ev = await session();
+    await place(ev, { id: 'p' });
+    ev.push(await append(ev, { session: 's', ts: FREE.toISOString(), type: 'order.stash', data: { id: 'p' } }));
+    ev = await sync(ev, { markets: ROLL, now: at('2027-03-03T23:00:00+01:00') });
+    assert.deepEqual((await replay(ev)).stash, {});
+  });
+  it('Resttage bis Kontraktende und Wechsel zwischen zwei Kerzen', () => {
+    const r = ROLL.GC.rolls, i = idx('2018-03-05');
+    assert.equal(candlesToContractEnd(BARS, r, i), 3);
+    // on the last day of the old contract a new order belongs to the next one (no later roll: up to the end of data)
+    const after = BARS.slice(idx('2018-03-09')).filter(b => !(b.d.slice(5) >= '12-24' || b.d.slice(5) <= '01-01')).length;
+    assert.equal(candlesToContractEnd(BARS, r, idx('2018-03-08')), after);
+    assert.equal(rollBetween(BARS, r, idx('2018-03-08'), idx('2018-03-09')), true);
+    assert.equal(rollBetween(BARS, r, idx('2018-03-07'), idx('2018-03-08')), false);
   });
 });

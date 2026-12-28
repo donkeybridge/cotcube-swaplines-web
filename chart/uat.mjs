@@ -236,7 +236,8 @@ async function showSession(id) {
   
   // --- order ticket and standing orders of the current market ---
   const TYPE_TXT = { market: 'Market', limit: 'Limit', stop: 'Stop', stopLimit: 'Stop-Limit', line: 'Swapline-Order', oco: 'Ausstieg OCO (Ziel + Stop)' };
-  const VALID = [['1', 'nur nächste Kerze'], ['5', '5 Handelstage'], ['20', '20 Handelstage'], ['gtc', 'bis auf Widerruf']];
+  // no "until cancelled": every order ends with its contract at the latest
+  const VALID = [['1', 'nur nächste Kerze'], ['5', '5 Handelstage'], ['10', '10 Handelstage'], ['20', '20 Handelstage'], ['contract', 'bis Kontraktende']];
   const f = {
     side: h('select', { 'aria-label': 'Seite' }, h('option', { value: 'buy' }, 'Kauf'), h('option', { value: 'sell' }, 'Verkauf')),
     type: h('select', { 'aria-label': 'Ordertyp' }, Object.entries(TYPE_TXT).map(([k, t]) => h('option', { value: k }, t))),
@@ -246,7 +247,7 @@ async function showSession(id) {
     target: h('input', { type: 'number', step: 'any', 'aria-label': 'Ziel' }),
     stop: h('input', { type: 'number', step: 'any', 'aria-label': 'Stop' }),
     offset: h('input', { type: 'number', step: 1, value: 0, 'aria-label': 'Abstand zur Linie in Ticks' }),
-    valid: h('select', { 'aria-label': 'Gültigkeit' }, VALID.map(([k, t]) => h('option', { value: k, selected: k === 'gtc' }, t))),
+    valid: h('select', { 'aria-label': 'Gültigkeit' }, VALID.map(([k, t]) => h('option', { value: k, selected: k === '10' }, t))),
     role: h('select', { 'aria-label': 'Rolle' }, h('option', { value: 'entry' }, 'Einstieg'), h('option', { value: 'exit' }, 'Ausstieg')),
   };
   const lab = (t, el) => h('label', {}, h('span', {}, t), el);
@@ -277,7 +278,7 @@ async function showSession(id) {
     try {
       await tick();
       const now = new Date(), st = await replay(events), t = f.type.value, qty = +f.qty.value;
-      const base = { market: cur, qty, validity: { days: f.valid.value === 'gtc' ? null : +f.valid.value } };
+      const base = { market: cur, qty, validity: { days: f.valid.value === 'contract' ? null : +f.valid.value } };
       const id = () => 'o' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
       let list;
       if (t === 'oco') {
@@ -310,9 +311,11 @@ async function showSession(id) {
   const orderText = o => `${o.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(o.qty)} ${TYPE_TXT[o.type] ?? o.type}` +
     (o.price != null && o.type !== 'market' ? ` ${num(o.price, mks[o.market].dec ?? 2)}` : '') + (o.type === 'stopLimit' ? ` Limit ${num(o.limit, mks[o.market].dec ?? 2)}` : '') +
     (o.triggered ? ' (ausgelöst)' : '') + (o.oco ? ' · OCO' : '') + (o.role === 'exit' ? ' · Ausstieg' : ' · Einstieg') +
-    (o.expires == null ? ' · bis auf Widerruf' : '');
+    (o.expires == null ? ' · bis Kontraktende' : '');
   function renderOrders(v) {
     send.disabled = v.locked;
+    const left = v.legs.find(l => l.market === cur)?.contractLeft;
+    f.valid.querySelector('option[value="contract"]').textContent = left != null ? `bis Kontraktende (noch ${left} Handelstage)` : 'bis Kontraktende';
     const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
     if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
     orderList.replaceChildren(...[
@@ -452,7 +455,7 @@ function eventText(e) {
     case 'session.start': return `Konto eröffnet, Startkapital ${usd(e.data.startCapital)}`;
     case 'day.settle': return `${m}neue Kerze`;
     case 'pause.skip': return `${m}Feiertagspause übersprungen (${e.data.to - e.data.from + 1} Tage)`;
-    case 'order.autocancel': return `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
+    case 'order.autocancel': return e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
     case 'margin.call': return `Margin Call: Konto ${usd(e.data.equity)} unter ${usd(e.data.maintenance)}`;
     case 'margin.clear': return `Margin Call aufgehoben (${e.data.reason})`;
     case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : ''}`;
