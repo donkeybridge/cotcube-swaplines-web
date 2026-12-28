@@ -2,14 +2,6 @@
 
 Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge oben, mit Datum.
 
-## Infrastruktur
-
-### Claude Code auf n1h01: Zwischenlösung Linuxulator durch Port-Version ersetzen (2026-12-28)
-Als Zwischenlösung läuft auf n1h01 das Linux-Paket claude-code 2.1.283 (aus FreeBSD-ports, über den Linuxulator,
-mit linux_base-rl9), per pkg add aus h1 übernommen. Das muss auf die Port-Version aus dem eigenen poudriere-Repo o0_wtf
-umgestellt werden (misc/claude-code, JS-Version unter node26, in o0_wtf_packages eingetragen, Build lief am 28.12.).
-Danach Linux-Paket und linux_base-rl9 entfernen und prüfen, ob der Linuxulator (linux_enable) noch gebraucht wird.
-
 ## UAT
 
 ### Termine für Marktdaten je Kontrakt ankündigen und verkünden (2026-12-27)
