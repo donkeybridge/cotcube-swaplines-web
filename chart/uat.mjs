@@ -125,7 +125,7 @@ async function showList(message) {
     h('section', { class: 'panel uat-new' },
       h('h2', {}, 'Neues Konto'),
       h('label', { for: 'uat-cap' }, 'Startkapital (USD)'), cap,
-      h('p', { class: 'help' }, `Märkte: ${DEFAULT_PARAMS.markets.map(s => `${marketName(s)} (${s})`).join(', ')}. Jeder Markt bekommt einen eigenen verdeckten Starttag (2010–2020), der für dich „heute“ ist. Mindestens ein Markt hat heute ein Signal, ein weiterer in den nächsten ${DEFAULT_PARAMS.signals.soonDays} Handelstagen. Das Kapital gilt für alle Märkte gemeinsam; fällt das Konto unter die Erhaltungsmargin (${num(DEFAULT_PARAMS.marginCall.maintenance * 100, 0)} % der Anfangsmargin), kommt ein Margin Call. Empfehlung: 50.000 $ oder der Betrag, mit dem du live gehen willst.`),
+      h('p', { class: 'help' }, `Märkte: ${DEFAULT_PARAMS.markets.map(s => `${marketName(s)} (${s})`).join(', ')}. Jeder Markt bekommt einen eigenen verdeckten Starttag (2015–2025), der für dich „heute“ ist. Mindestens ein Markt hat heute ein Signal, ein weiterer in den nächsten ${DEFAULT_PARAMS.signals.soonDays} Handelstagen. Das Kapital gilt für alle Märkte gemeinsam; fällt das Konto unter die Erhaltungsmargin (${num(DEFAULT_PARAMS.marginCall.maintenance * 100, 0)} % der Anfangsmargin), kommt ein Margin Call. Empfehlung: 50.000 $ oder der Betrag, mit dem du live gehen willst.`),
       start, confirmBox, status));
 }
 

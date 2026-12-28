@@ -51,10 +51,10 @@ describe('Echte Uhr: Zeitpunkte der neuen Kerzen', () => {
 });
 
 describe('Verdeckter Starttag eines Marktes', () => {
-  it('liegt 2010–2020, hat mindestens 320 Tage Vorlauf und nie in der Pause', () => {
+  it('liegt 2015–2025, hat mindestens 320 Tage Vorlauf und nie in der Pause', () => {
     for (const r of [0, 0.13, 0.5, 0.77, 0.999]) {
       const i = pickHiddenDate(BARS, () => r);
-      assert.ok(BARS[i].d >= '2010-01-01' && BARS[i].d <= '2020-12-31', BARS[i].d);
+      assert.ok(BARS[i].d >= '2015-01-01' && BARS[i].d <= '2025-12-31', BARS[i].d);
       assert.ok(i >= 320);
       const md = BARS[i].d.slice(5);
       assert.ok(md < '12-24' && md > '01-01', BARS[i].d);
@@ -272,8 +272,10 @@ describe('Sitzungsansicht', () => {
     assert.equal(v.legs.length, 6);
     assert.ok(v.legs.every(l => l.bars.at(-1).d === '2027-02-26'));
     for (const l of v.legs) assert.equal(l.bars.length, ev[0].data.legs.find(x => x.market === l.market).asOf.i + 1);
+    // no bar shows its own historic date (an old bar may by chance carry the hidden day's date string as its label)
+    for (const l of v.legs) assert.ok(l.bars.every((b, j) => b.d !== BARS[j].d), `${l.market}: historisches Datum sichtbar`);
     const json = JSON.stringify(v);
-    for (const l of ev[0].data.legs) assert.equal(json.includes(l.asOf.d), false, 'verdecktes Datum taucht auf');
+    for (const l of ev[0].data.legs) assert.equal(json.includes(`"${l.asOf.i}"`), false, 'Index des verdeckten Tages taucht auf');
     assert.equal(v.today, '2027-02-26');
     assert.equal(v.equity, 50000);
     assert.deepEqual(v.margin, { initial: 0, maintenance: 0, free: 50000 });

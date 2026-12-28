@@ -17,6 +17,8 @@ const persist = () => saveSettings(storage, settings);
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
 // computed for deviation −0.5/+2 only, the other deviation buttons stay greyed out
 const DEV = '0.5-2';
+// range for the random date and the random signal date (same as the UAT start days)
+const RANGE = { from: '2015-01-01', to: '2025-12-31' };
 const SPACE_TXT = { log: 'logarithmisch', lin: 'linear' };
 const DEV_TXT = { '0': 'keine Deviation', '0.5-2': 'Deviation −0,5 bis +2 Tage (Richtung heute / Vergangenheit, nur für Berührungen)',
   '1-4': 'Deviation −1 bis +4 Tage (Richtung heute / Vergangenheit, nur für Berührungen)' };
@@ -467,9 +469,9 @@ const clearFresh = () => { if (fresh.size) { fresh = new Set(); tableKey = ''; }
 async function randomSignal() {
   if (!curSet) await loadLines();
   if (!curSet) return;
-  const byDay = signalDays(curSet, { bars, tick: TICK, ratio: sel.ratio, near: settings.near, space: curSpace });
+  const byDay = signalDays(curSet, { bars, tick: TICK, ratio: sel.ratio, near: settings.near, space: curSpace, ...RANGE });
   const day = pickSignal(byDay, Math.random);
-  if (day === null) { asofOut.textContent = 'Kein Signal 2010–2020 bei dieser Einstellung.'; return; }
+  if (day === null) { asofOut.textContent = 'Kein Signal 2015–2025 bei dieser Einstellung.'; return; }
   const sig = byDay.get(day);
   sig.forEach(x => {
     pendingPins.add(x.key);
@@ -486,7 +488,7 @@ $('asof-prev').addEventListener('click', () => stepAsOf(-1));
 $('asof-next').addEventListener('click', () => stepAsOf(1));
 $('asof-rand').addEventListener('click', () => {
   hideFuture();
-  let a = bars.findIndex(b => b.d >= '2010-01-01'), z = bars.findLastIndex(b => b.d <= '2020-12-31');
+  let a = bars.findIndex(b => b.d >= RANGE.from), z = bars.findLastIndex(b => b.d <= RANGE.to);
   if (a < 0 || z < a) { a = Math.min(320, N - 1); z = Math.max(a, N - 81); }
   setAsOf(a + Math.floor(Math.random() * (z - a + 1)));
 });

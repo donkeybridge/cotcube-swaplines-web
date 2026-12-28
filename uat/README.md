@@ -13,7 +13,7 @@ Tests: `node --test 'uat/test/*.test.mjs'`
 | `core/dbstore.mjs` | Server-Speicher über die db-Fähigkeit des Artifacts (ein Dokument je Schlüssel in `kv`), gleiche Schnittstelle inkl. `delete` |
 | `core/backup.mjs` | Sicherung `SWB1:` + base64(gzip(JSON)); Import prüft Format, Kette und Anker |
 | `core/calendar.mjs` | Berliner Zeit, Sperrfenster 15:30–22:30, abgerechnete echte Handelstage (neue Kerze ab 22:30), historische Pause 24.12.–01.01.; Zeitpunkte der neuen Kerzen (`rollovers`), letzter abgerechneter echter Handelstag |
-| `core/session.mjs` | Sitzungen (Phase 5): verdeckter Zufallsstarttag 2010–2020 (320 Tage Vorlauf), `sync` hängt pro vergangenem 22:30 eine Kerze an (vor der Pause: Einstiegsorders löschen, Pause in Nullzeit), Kontrollpunkt pro echtem Monat, Datumsanzeige als echte Kalendertage rückwärts ab heute, Sitzungsansicht, Sitzungsliste, Speichern mit Anker, Öffnen mit Ketten- und Ankerprüfung, Löschen (`deleteSession`: Monatsstücke, Anker, Listeneintrag) |
+| `core/session.mjs` | Sitzungen (Phase 5): verdeckter Zufallsstarttag 2015–2025 (320 Tage Vorlauf), `sync` hängt pro vergangenem 22:30 eine Kerze an (vor der Pause: Einstiegsorders löschen, Pause in Nullzeit), Kontrollpunkt pro echtem Monat, Datumsanzeige als echte Kalendertage rückwärts ab heute, Sitzungsansicht, Sitzungsliste, Speichern mit Anker, Öffnen mit Ketten- und Ankerprüfung, Löschen (`deleteSession`: Monatsstücke, Anker, Listeneintrag) |
 
 Ereignistypen: `session.start`, `order.place`, `order.modify`, `order.cancel`, `order.stash`, `order.restore`,
 `order.autocancel` (Spielleiter vor der Pause), `fill`, `day.settle`, `pause.skip`, `ruleset.change`, `checkpoint`.

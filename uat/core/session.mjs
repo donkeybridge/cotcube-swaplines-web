@@ -16,7 +16,7 @@ export const DEFAULT_PARAMS = {
   markets: ['YM', 'ZN', 'E6', 'CL', 'GC', 'ZS'],          // one per group: indices, rates, currencies, energy, metals, grains
   signals: { today: 1, soon: 1, soonDays: 3 },            // markets with a signal today / within the next soonDays days
   marginCall: { maintenance: 0.9, mode: 'deadline' },     // deadline | immediate | warn
-  range: { from: '2010-01-01', to: '2020-12-31' },
+  range: { from: '2015-01-01', to: '2025-12-31' },
   history: HISTORY,
 };
 
@@ -30,9 +30,9 @@ function candidates(bars, { from, to, history }, keep = () => true) {
   return out;
 }
 const pickOne = (list, rng) => list[Math.min(list.length - 1, Math.floor(rng() * list.length))];
-const rangeOf = p => ({ from: p.range?.from ?? '2010-01-01', to: p.range?.to ?? '2020-12-31', history: p.history ?? HISTORY });
+const rangeOf = p => ({ from: p.range?.from ?? DEFAULT_PARAMS.range.from, to: p.range?.to ?? DEFAULT_PARAMS.range.to, history: p.history ?? HISTORY });
 
-export function pickHiddenDate(bars, rng, { from = '2010-01-01', to = '2020-12-31', history = HISTORY } = {}) {
+export function pickHiddenDate(bars, rng, { from = DEFAULT_PARAMS.range.from, to = DEFAULT_PARAMS.range.to, history = HISTORY } = {}) {
   const c = candidates(bars, { from, to, history });
   if (!c.length) throw new Error(`zu wenig Kurse für eine Sitzung (mindestens ${history + 2} Tage nötig)`);
   return pickOne(c, rng);
