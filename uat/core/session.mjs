@@ -9,6 +9,7 @@ import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, pre
 import { holidays as holidaysOf } from './holidays.mjs';
 import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.mjs';
 import { upcast } from './migrate.mjs';
+import { processBar, afterBar } from './orders.mjs';
 
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
 
@@ -16,6 +17,7 @@ export const DEFAULT_PARAMS = {
   markets: ['YM', 'ZN', 'E6', 'CL', 'GC', 'ZS'],          // one per group: indices, rates, currencies, energy, metals, grains
   signals: { today: 1, soon: 1, soonDays: 3 },            // markets with a signal today / within the next soonDays days
   marginCall: { maintenance: 0.9, mode: 'deadline' },     // deadline | immediate | warn
+  fee: 2.5,                                               // USD per contract and side
   range: { from: '2015-01-01', to: '2025-12-31' },
   history: HISTORY,
 };
@@ -107,7 +109,10 @@ export async function sync(events, { markets, now }) {
       }
       const b = bars[i];
       opens[l.market] = b.o;
+      // standing orders of this market against the new bar, then the candle, then expiry and line orders
+      for (const x of processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
       await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: factorOn(markets[l.market].rolls, b.d) } });
+      for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
     }
     if (pending) {
       const short = equity(s, opens) < margin(s, opens).maintenance;

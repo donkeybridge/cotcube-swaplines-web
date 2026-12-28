@@ -1,0 +1,117 @@
+// Orders (phase 6): types market, limit, stop, stop-limit and line (swapline order), OCO groups, validity, the lock
+// window, and the fill rule against one daily bar. Fills: market at the open; limit / stop at the order price, or at
+// the open when the market gaps beyond it; stop-limit becomes a limit once its stop is hit; OCO: the first filled
+// order cancels its group, and when two of a group would fill in the same bar the one nearer to the open wins.
+// A line order follows a line: after each candle its price is set to the line's value for the next day ± offset.
+import { append } from './log.mjs';
+import { isOrderLocked } from './calendar.mjs';
+
+export const TYPES = ['market', 'limit', 'stop', 'stopLimit', 'line'];
+const EPS = 1e-9;
+
+// value of a line { p, m, e, log } on bar j (log: p and m in ln units)
+export const linePrice = (l, j) => l.log ? Math.exp(l.p - l.m * (l.e - j)) : l.p - l.m * (l.e - j);
+
+// the order's price on the bar it is checked against: for a line order its current price, else the order price
+export function check(order, bar) {
+  const buy = order.side === 'buy', { o, h, l } = bar;
+  const stopHit = p => buy ? (o >= p - EPS ? o : h >= p - EPS ? p : null) : (o <= p + EPS ? o : l <= p + EPS ? p : null);
+  const limitHit = p => buy ? (o <= p + EPS ? o : l <= p + EPS ? p : null) : (o >= p - EPS ? o : h >= p - EPS ? p : null);
+  switch (order.type) {
+    case 'market': return { price: o };
+    case 'limit': { const p = limitHit(order.price); return p == null ? null : { price: p }; }
+    case 'stop': case 'line': { const p = stopHit(order.price); return p == null ? null : { price: p }; }
+    case 'stopLimit': {
+      if (order.triggered) { const p = limitHit(order.limit); return p == null ? null : { price: p }; }
+      const t = stopHit(order.price);
+      if (t == null) return null;
+      // triggered: fills at once if the trigger price is within the limit, else it stands as a limit from the next bar
+      return (buy ? t <= order.limit + EPS : t >= order.limit - EPS) ? { price: t } : { trigger: true };
+    }
+    default: throw new Error(`unbekannter Ordertyp ${order.type}`);
+  }
+}
+
+// checks an order before it is placed: fields per type, quantity in steps of 0.01, market of the account
+export function validate(order, state) {
+  const o = order;
+  if (!state.legs[o.market]) throw new Error(`Markt ${o.market} gehört nicht zu diesem Konto`);
+  if (o.side !== 'buy' && o.side !== 'sell') throw new Error('Seite muss Kauf oder Verkauf sein');
+  if (!TYPES.includes(o.type)) throw new Error(`unbekannter Ordertyp ${o.type}`);
+  if (!(o.qty > 0) || Math.abs(o.qty * 100 - Math.round(o.qty * 100)) > 1e-6) throw new Error('Menge muss positiv sein, in Schritten von 0,01 Kontrakten');
+  if (['limit', 'stop', 'stopLimit'].includes(o.type) && !(o.price > 0)) throw new Error('Preis fehlt');
+  if (o.type === 'stopLimit' && !(o.limit > 0)) throw new Error('Limit fehlt');
+  if (o.type === 'line' && !(o.line && Number.isFinite(o.line.p) && Number.isFinite(o.line.m) && Number.isInteger(o.line.e))) throw new Error('Linie fehlt');
+  const v = o.validity ?? { days: null };
+  if (v.days != null && !(Number.isInteger(v.days) && v.days >= 1)) throw new Error('Gültigkeit: mindestens ein Handelstag');
+}
+
+// price of a line order for the bar after `day`: the line's value ± offset in ticks (buy above, sell below the line)
+export function linePriceFor(order, day, tick) {
+  const off = (order.offset ?? 0) * tick * (order.side === 'buy' ? 1 : -1);
+  return linePrice(order.line, day + 1) + off;
+}
+
+// new order: checks the lock window and the fields, then appends order.place. validity { days: n } = valid for the next
+// n candles of its market (1 = only the next one), { days: null } = until cancelled.
+export async function placeOrder(events, state, { order, now, holidays = [] }) {
+  if (isOrderLocked(now, { holidays })) throw new Error('Ordereingabe gesperrt (15:30–22:30)');
+  if (state.orders[order.id] || state.stash[order.id]) throw new Error(`Order ${order.id} gibt es schon`);
+  validate(order, state);
+  const leg = state.legs[order.market], v = order.validity ?? { days: null };
+  const data = { ...order, validity: v, placedDay: leg.day, expires: v.days == null ? null : leg.day + v.days };
+  if (order.type === 'line') data.price = linePriceFor(order, leg.day, leg.tick ?? 0);
+  return append(events, { session: events[0].session, ts: now.toISOString(), type: 'order.place', data });
+}
+
+export async function modifyOrder(events, state, { id, changes, now, holidays = [] }) {
+  if (isOrderLocked(now, { holidays })) throw new Error('Orderänderung gesperrt (15:30–22:30)');
+  const cur = state.orders[id] ?? state.stash[id];
+  if (!cur) throw new Error(`Order ${id} gibt es nicht`);
+  const { id: _, market, side, ...rest } = changes;
+  validate({ ...cur, ...rest }, state);
+  return append(events, { session: events[0].session, ts: now.toISOString(), type: 'order.modify', data: { id, ...rest } });
+}
+
+export async function cancelOrder(events, state, { id, now, holidays = [] }) {
+  if (isOrderLocked(now, { holidays })) throw new Error('Orderlöschung gesperrt (15:30–22:30)');
+  if (!state.orders[id] && !state.stash[id]) throw new Error(`Order ${id} gibt es nicht`);
+  return append(events, { session: events[0].session, ts: now.toISOString(), type: 'order.cancel', data: { id, reason: 'vom Nutzer' } });
+}
+
+// what one bar does to the standing orders of a market: [{ type, data }] in order — fills, OCO cancels, stop-limit
+// triggers. Orders are checked in the order they were placed.
+export function processBar(state, market, bar, { fee = 0 } = {}) {
+  const out = [], mine = Object.values(state.orders).filter(o => o.market === market);
+  const hits = mine.map(o => ({ o, r: check(o, bar) })).filter(x => x.r);
+  const done = new Set();
+  // OCO: per group only the hit nearest to the open fills
+  const best = new Map();
+  for (const x of hits) if (x.o.oco && x.r.price != null) {
+    const b = best.get(x.o.oco);
+    if (!b || Math.abs(x.r.price - bar.o) < Math.abs(b.r.price - bar.o)) best.set(x.o.oco, x);
+  }
+  for (const x of hits) {
+    const { o, r } = x;
+    if (done.has(o.id)) continue;
+    if (o.oco && r.price != null && best.get(o.oco) !== x) continue;
+    if (r.trigger) { out.push({ type: 'order.modify', data: { id: o.id, triggered: true, auto: true } }); continue; }
+    out.push({ type: 'fill', data: { market, orderId: o.id, side: o.side, qty: o.qty, price: r.price, fee: fee * o.qty } });
+    done.add(o.id);
+    if (o.oco) for (const p of mine) if (p.oco === o.oco && p.id !== o.id && !done.has(p.id)) {
+      out.push({ type: 'order.cancel', data: { id: p.id, reason: 'OCO' } }); done.add(p.id);
+    }
+  }
+  return out;
+}
+
+// after a candle on bar `day`: expired orders are cancelled, line orders move to the line's value for the next day
+export function afterBar(state, market, day) {
+  const out = [], tick = state.legs[market].tick ?? 0;
+  for (const o of Object.values(state.orders)) {
+    if (o.market !== market) continue;
+    if (o.expires != null && day >= o.expires) { out.push({ type: 'order.cancel', data: { id: o.id, reason: 'abgelaufen' } }); continue; }
+    if (o.type === 'line') out.push({ type: 'order.modify', data: { id: o.id, price: linePriceFor(o, day, tick), auto: true } });
+  }
+  return out;
+}
