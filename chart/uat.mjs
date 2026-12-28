@@ -18,7 +18,7 @@ const RULESET = 1, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true });
-const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '< 3 M' };
+const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '1–3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
 // line rules { space, level, ratio, lengths, sides, near }: tolerance as a step (eng / mittel / weit = 2,5 / 5 / 10 % of
@@ -214,7 +214,7 @@ async function showSession(id) {
     tolOut.textContent = `${LEVELS[vr.level]}: ${tolText(mks[cur], vr)}`; ratioOut.textContent = num(vr.ratio);
     tolIn.value = vr.level; ratioIn.value = vr.ratio;
     controls.replaceChildren(
-      h('div', { class: 'group' }, h('span', {}, 'Länge'), ...[['5', '> 5 J'], ['1', '1–5 J'], ['q', '3 M–1 J'], ['s', '< 3 M']].map(([l, t]) =>
+      h('div', { class: 'group' }, h('span', {}, 'Länge'), ...[['5', '> 5 J'], ['1', '1–5 J'], ['q', '3 M–1 J'], ['s', '1–3 M']].map(([l, t]) =>
         chip(t, vr.lengths.includes(l), () => { vr.lengths = toggle(vr.lengths, l); render(); }))),
       h('div', { class: 'group' }, h('span', {}, 'Seite'),
         chip(h('span', {}, h('i', { class: 'sw', style: 'color:var(--supply)' }), 'Angebot'), vr.sides.includes('u'), () => { vr.sides = toggle(vr.sides, 'u'); render(); }),
@@ -492,7 +492,7 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), count
   const segs = [];
   if (raw) {
     const sel = { l: new Set(rules.lengths), s: new Set(rules.sides), ratio: rules.ratio };
-    for (const l of linesInView(raw, { asOf: day, N, sel, view: { a, b: last }, lastBar: last, y0: lo, y1: hi })) {
+    for (const l of linesInView(raw, { asOf: day, N, sel, view: { a, b: last }, lastBar: last, y0: lo, y1: hi, minLength: 20 })) {
       const s = Math.max(l.t[0], a), e = l.b != null && l.b <= day ? l.b : last, p = j => priceAt(l, j);
       // straight for linear lines, short segments for log lines (curves on the price axis)
       const path = (j0, j1) => { g.beginPath(); g.moveTo(X(j0), Y(p(j0))); const n = l.log ? Math.max(1, Math.ceil(Math.abs(X(j1) - X(j0)) / 6)) : 1;

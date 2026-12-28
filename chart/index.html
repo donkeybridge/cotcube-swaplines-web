@@ -151,6 +151,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
       <div class="chips">
         <button class="chip" id="asof-rand" title="Zufälliger Stichtag 2015–2025">Zufallsdatum</button>
         <button class="chip" id="asof-signal" title="Zufälliger Tag 2015–2025, an dem der Kurs in die Nähe einer starken Linie kommt (fallender Widerstand oder steigende Unterstützung, mindestens 3 Monate alt; Nähe = halbe durchschnittliche Tagesspanne); aktuelle Toleranz, Deviation und min_ratio">Zufallsdatum mit Signal</button>
+        <button class="chip" id="asof-scissor" title="Zufälliger Tag 2015–2025 mit einer Schere: fallender Widerstand über und steigende Unterstützung unter dem Kurs, beide mindestens 20 Handelstage lang und ungebrochen, sie treffen sich in den nächsten 20 Handelstagen; aktuelle Toleranz, Linienart und min_ratio">Zufallsdatum mit Scherensignal</button>
         <button class="chip" id="asof-prev" title="Pfeil links">− 1 Tag</button>
         <button class="chip" id="asof-next" title="Pfeil rechts">+ 1 Tag</button>
         <button class="chip" id="asof-off">aus</button>
@@ -169,7 +170,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <button class="chip" id="l-5" data-l="5" aria-pressed="false">&gt; 5 J</button>
         <button class="chip" id="l-1" data-l="1" aria-pressed="false">1–5 J</button>
         <button class="chip" id="l-q" data-l="q" aria-pressed="true">3 M–1 J</button>
-        <button class="chip" id="l-s" data-l="s" aria-pressed="false">&lt; 3 M</button>
+        <button class="chip" id="l-s" data-l="s" aria-pressed="false">1–3 M</button>
       </div>
     </div>
 
