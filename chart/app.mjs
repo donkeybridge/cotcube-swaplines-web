@@ -2,7 +2,7 @@
 // worker), kept in LRU caches with a fixed size, and only lines that cross the visible box are prepared and drawn.
 import {
   decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, createCache, loadSettings, saveSettings,
-  aggregateBars, detailLevel, scissorDays, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
+  aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
 
 const DEFAULTS = {
@@ -100,7 +100,8 @@ function scales() {
   for (let i = Math.max(0, Math.floor(view.a)); i <= Math.min(lastBar(), Math.ceil(view.b)); i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
   if (!isFinite(lo)) { lo = bars[lastBar()].l; hi = bars[lastBar()].h; }
   // in the as-of mode, marked lines stay in the picture (e.g. both lines of a scissors)
-  if (asOf !== null) for (const l of pinnedLines()) { const p = priceAt(l, asOf); lo = Math.min(lo, p); hi = Math.max(hi, p); }
+  // (only lines known and unbroken on that day: a marked line of another date may not exist yet or be long broken)
+  if (asOf !== null) for (const r of pinnedLines()) { const l = snapshot(r, asOf, MIN_LEN); if (!l) continue; const p = priceAt(l, asOf); lo = Math.min(lo, p); hi = Math.max(hi, p); }
   const pad = (hi - lo) * 0.06 || 1;
   const sh = (hi - lo + 2 * pad) * yOff, y0 = lo - pad + sh, y1 = hi + pad + sh, span = view.b - view.a + 1;
   return {
@@ -510,6 +511,8 @@ async function randomScissor() {
   const day = pickSignal(byDay, Math.random);
   if (day === null) { asofOut.textContent = 'Keine Schere 2015–2025 bei dieser Einstellung.'; return; }
   const sig = byDay.get(day);
+  // a new scissors replaces earlier marks
+  pinned.clear(); pendingPins.clear(); $('pin-clear').hidden = true;
   sig.forEach(x => { pendingPins.add(x.up); pendingPins.add(x.down); });
   // both lines must be visible: switch on their length classes and both sides
   // both lines must be visible: their length classes and both sides on (set directly: a chip can be locked at this zoom)
