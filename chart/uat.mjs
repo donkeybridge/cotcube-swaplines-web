@@ -2,12 +2,13 @@
 // margin-call rule are parameters with defaults), account screen with one chart per market (real dates only, own
 // hidden start day each), account with margin and margin call, lock window, countdown to the next candle, pause
 // notices, protocol and backup. State lives in the artifact's db (server) or, without it, in this browser.
-// Orders follow in phase 6.
+// Orders (phase 6): ticket for the current market, standing orders, order prices in the chart.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
 import { DEFAULT_PARAMS, startSession, sync, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
-import { nextRollover } from './uat/core/calendar.mjs';
+import { nextRollover, isOrderLocked } from './uat/core/calendar.mjs';
+import { placeOrder, cancelOrder } from './uat/core/orders.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
 import { dbStore } from './uat/core/dbstore.mjs';
 import { localStore, saveEvents } from './uat/core/store.mjs';
@@ -230,6 +231,102 @@ async function showSession(id) {
     rulesNote.textContent = `Regeln des Kontos: ${rulesText(acct)}.` + (sameRules(vr, acct) ? '' : ' Die Ansicht weicht davon ab.');
   }
 
+  async function select(sym) { cur = sym; await reloadLines(); }
+  
+  // --- order ticket and standing orders of the current market ---
+  const TYPE_TXT = { market: 'Market', limit: 'Limit', stop: 'Stop', stopLimit: 'Stop-Limit', line: 'Swapline-Order', oco: 'Ausstieg OCO (Ziel + Stop)' };
+  const VALID = [['1', 'nur nächste Kerze'], ['5', '5 Handelstage'], ['20', '20 Handelstage'], ['gtc', 'bis auf Widerruf']];
+  const f = {
+    side: h('select', { 'aria-label': 'Seite' }, h('option', { value: 'buy' }, 'Kauf'), h('option', { value: 'sell' }, 'Verkauf')),
+    type: h('select', { 'aria-label': 'Ordertyp' }, Object.entries(TYPE_TXT).map(([k, t]) => h('option', { value: k }, t))),
+    qty: h('input', { type: 'number', min: 0.01, step: 0.01, value: 1, 'aria-label': 'Menge in Kontrakten' }),
+    price: h('input', { type: 'number', step: 'any', 'aria-label': 'Preis' }),
+    limit: h('input', { type: 'number', step: 'any', 'aria-label': 'Limit' }),
+    target: h('input', { type: 'number', step: 'any', 'aria-label': 'Ziel' }),
+    stop: h('input', { type: 'number', step: 'any', 'aria-label': 'Stop' }),
+    offset: h('input', { type: 'number', step: 1, value: 0, 'aria-label': 'Abstand zur Linie in Ticks' }),
+    valid: h('select', { 'aria-label': 'Gültigkeit' }, VALID.map(([k, t]) => h('option', { value: k, selected: k === 'gtc' }, t))),
+    role: h('select', { 'aria-label': 'Rolle' }, h('option', { value: 'entry' }, 'Einstieg'), h('option', { value: 'exit' }, 'Ausstieg')),
+  };
+  const lab = (t, el) => h('label', {}, h('span', {}, t), el);
+  const rows = { price: lab('Preis', f.price), limit: lab('Limit', f.limit), target: lab('Ziel', f.target), stop: lab('Stop', f.stop), offset: lab('Abstand (Ticks)', f.offset) };
+  const orderNote = h('p', { class: 'uat-note', role: 'status' }), orderList = h('div', { class: 'uat-orders' });
+  const send = h('button', { class: 'chip primary', onclick: () => submit() }, 'Order aufgeben');
+  const orderPanel = h('section', { class: 'panel' }, h('h2', {}, 'Orders'),
+    h('div', { class: 'uat-ticket' }, lab('Seite', f.side), lab('Typ', f.type), lab('Menge', f.qty), ...Object.values(rows), lab('Gültig', f.valid), lab('Rolle', f.role), send),
+    orderNote, orderList);
+  const showFields = () => {
+    const t = f.type.value;
+    rows.price.hidden = !['limit', 'stop', 'stopLimit'].includes(t);
+    rows.limit.hidden = t !== 'stopLimit';
+    rows.target.hidden = rows.stop.hidden = t !== 'oco';
+    rows.offset.hidden = t !== 'line';
+    f.side.disabled = t === 'oco'; f.role.disabled = t === 'oco';
+  };
+  f.type.addEventListener('change', showFields); showFields();
+  const pinnedLine = () => {
+    const keys = [...pins];
+    if (keys.length !== 1) throw new Error('Für eine Swapline-Order genau eine Linie markieren (Knopf „Markieren“, dann Linie anklicken)');
+    const sg = geo?.segs.find(x => x.key === keys[0]);
+    if (!sg) throw new Error('Die markierte Linie ist im Ausschnitt nicht zu sehen');
+    return sg.line;
+  };
+  async function submit() {
+    orderNote.textContent = '';
+    try {
+      await tick();
+      const now = new Date(), st = await replay(events), t = f.type.value, qty = +f.qty.value;
+      const base = { market: cur, qty, validity: { days: f.valid.value === 'gtc' ? null : +f.valid.value } };
+      const id = () => 'o' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+      let list;
+      if (t === 'oco') {
+        // exit for the open position: target (limit) and stop in one OCO group, side against the position
+        const pos = st.legs[cur].position.qty;
+        if (!pos) throw new Error('Keine Position in diesem Markt, die ein OCO-Ausstieg schließen könnte');
+        const side = pos > 0 ? 'sell' : 'buy', g = id();
+        list = [{ ...base, id: id(), side, type: 'limit', price: +f.target.value, role: 'exit', oco: g },
+                { ...base, id: id() + 's', side, type: 'stop', price: +f.stop.value, role: 'exit', oco: g }];
+      } else {
+        const o = { ...base, id: id(), side: f.side.value, type: t, role: f.role.value };
+        if (['limit', 'stop', 'stopLimit'].includes(t)) o.price = +f.price.value;
+        if (t === 'stopLimit') o.limit = +f.limit.value;
+        if (t === 'line') { o.line = pinnedLine(); o.offset = +f.offset.value || 0; }
+        list = [o];
+      }
+      let ev = events;
+      for (const o of list) ev = [...ev, await placeOrder(ev, await replay(ev), { order: o, now, holidays: hs })];
+      events = ev; await saveSession(store, anchorStore, events);
+      orderNote.textContent = list.length > 1 ? 'OCO-Ausstieg aufgegeben.' : 'Order aufgegeben.';
+      await tick(true);
+    } catch (e) { orderNote.textContent = `Nicht aufgegeben: ${e.message}`; }
+  }
+  async function cancel(oid) {
+    try {
+      const ev = [...events, await cancelOrder(events, await replay(events), { id: oid, now: new Date(), holidays: hs })];
+      events = ev; await saveSession(store, anchorStore, events); await tick(true);
+    } catch (e) { orderNote.textContent = `Nicht gelöscht: ${e.message}`; }
+  }
+  const orderText = o => `${o.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(o.qty)} ${TYPE_TXT[o.type] ?? o.type}` +
+    (o.price != null && o.type !== 'market' ? ` ${num(o.price, mks[o.market].dec ?? 2)}` : '') + (o.type === 'stopLimit' ? ` Limit ${num(o.limit, mks[o.market].dec ?? 2)}` : '') +
+    (o.triggered ? ' (ausgelöst)' : '') + (o.oco ? ' · OCO' : '') + (o.role === 'exit' ? ' · Ausstieg' : ' · Einstieg') +
+    (o.expires == null ? ' · bis auf Widerruf' : '');
+  function renderOrders(v) {
+    send.disabled = v.locked;
+    const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
+    if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
+    orderList.replaceChildren(...[
+      mine.length ? h('ul', {}, mine.map(o => h('li', {}, orderText(o), ' ', h('button', { class: 'chip', disabled: v.locked, onclick: () => cancel(o.id) }, 'Löschen')))) : h('p', { class: 'help' }, `Keine offenen Orders in ${marketName(cur)}.`),
+      other ? h('p', { class: 'help' }, `${other} weitere offene Order(s) in anderen Märkten.`) : null,
+      v.locked ? h('p', { class: 'help' }, 'Ordereingabe gesperrt bis 22:30 (US-Sitzung).') : null].filter(Boolean));
+  }
+  // lines of the current market for the view's tolerance and deviation
+  async function reloadLines() {
+    const sym = cur, key = `${vr.space}|${vr.level}`;
+    lines = null; render();
+    const ls = await loadLines(sym, vr);
+    if (cur === sym && `${vr.space}|${vr.level}` === key) { lines = ls?.raw ?? null; render(); }
+  }
+
   frameCompact(
     h('div', { class: 'uat-top' }, h('button', { class: 'chip', onclick: () => { clearInterval(timer); showList(); } }, '← Konten'),
       h('h2', {}, `Konto vom ${dmy(new Date(events[0].ts).toISOString().slice(0, 10))}`), info,
@@ -240,7 +337,7 @@ async function showSession(id) {
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
     h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien), Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
     rulesNote,
-    h('section', { class: 'panel' }, h('h2', {}, 'Orders'), h('p', { class: 'help' }, 'Ordereingabe kommt in Phase 6.')),
+    orderPanel,
     h('section', { class: 'panel' }, h('h2', {}, 'Sicherung'),
       h('div', { class: 'chips' },
         h('button', { class: 'chip', onclick: async () => {
@@ -253,15 +350,6 @@ async function showSession(id) {
       backupNote),
     h('details', { class: 'help' }, h('summary', {}, 'Protokoll'), log));
 
-  async function select(sym) { cur = sym; await reloadLines(); }
-  // lines of the current market for the view's tolerance and deviation
-  async function reloadLines() {
-    const sym = cur, key = `${vr.space}|${vr.level}`;
-    lines = null; render();
-    const ls = await loadLines(sym, vr);
-    if (cur === sym && `${vr.space}|${vr.level}` === key) { lines = ls?.raw ?? null; render(); }
-  }
-
   let view = null;
   async function tick(force = false) {
     const now = new Date();
@@ -272,7 +360,8 @@ async function showSession(id) {
     render();
   }
   function render() {
-    const now = new Date(), v = view, nr = nextRollover(now, { holidays: hs }), mins = Math.max(0, Math.round((nr - now) / 60000));
+    // the lock window changes with the clock, not with events: recompute it on every render
+    const now = new Date(), v = { ...view, locked: isOrderLocked(new Date(), { holidays: hs }) }, nr = nextRollover(now, { holidays: hs }), mins = Math.max(0, Math.round((nr - now) / 60000));
     const kv = (k, val, cls) => h('div', {}, h('dt', {}, k), h('dd', { class: cls }, val));
     info.replaceChildren(h('dl', { class: 'uat-kv' },
       kv('Heute', dmy(v.today)),
@@ -293,8 +382,9 @@ async function showSession(id) {
     const leg = v.legs.find(l => l.market === cur);
     log.replaceChildren(...events.slice(-40).reverse().map(e => h('li', {}, `${berlinTime(new Date(e.ts))} · ${eventText(e)}`)));
     renderControls();
+    renderOrders(v);
     canvas.classList.toggle('marking', marking);
-    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey);
+    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey, v.orders.filter(o => o.market === cur));
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
@@ -361,13 +451,16 @@ function eventText(e) {
     case 'margin.call': return `Margin Call: Konto ${usd(e.data.equity)} unter ${usd(e.data.maintenance)}`;
     case 'margin.clear': return `Margin Call aufgehoben (${e.data.reason})`;
     case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : ''}`;
+    case 'order.place': return `${m}Order ${e.data.id}: ${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} ${e.data.type}${e.data.price != null && e.data.type !== 'market' ? ' ' + num(e.data.price) : ''}`;
+    case 'order.cancel': return `Order ${e.data.id} gelöscht (${e.data.reason ?? ''})`;
+    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert`;
     case 'checkpoint': return 'Kontrollpunkt';
     default: return e.type;
   }
 }
 
 // --- lines and drawing ----------------------------------------------------------------------------------------
-function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false) {
+function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = []) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -397,7 +490,7 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), count
       const path = (j0, j1) => { g.beginPath(); g.moveTo(X(j0), Y(p(j0))); const n = l.log ? Math.max(1, Math.ceil(Math.abs(X(j1) - X(j0)) / 6)) : 1;
         for (let k = 1; k <= n; k++) { const j = j0 + (j1 - j0) * k / n; g.lineTo(X(j), Y(p(j))); } g.stroke(); };
       const key = `${l.s}${l.d}${l.t[0]}:${l.m}`, pinned = pins.has(key);
-      segs.push({ key, x1: X(s), y1: Y(p(s)), x2: X(e), y2: Y(p(e)) });
+      segs.push({ key, x1: X(s), y1: Y(p(s)), x2: X(e), y2: Y(p(e)), line: { p: l.p, m: l.m, e: l.e, log: !!l.log } });
       if (pinned) { g.strokeStyle = col('--fresh'); g.lineWidth = 6; g.globalAlpha = 0.45; g.setLineDash([]); path(s, e); g.globalAlpha = 1; }
       // counter lines (rising resistance, falling support) greyed out on request
       const counter = counterGrey && !pinned && (l.s === 'u' ? l.d === 'r' : l.d === 'f');
@@ -409,7 +502,16 @@ function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), count
     }
     g.setLineDash([]); g.globalAlpha = 1;
   }
-  // today: thin vertical line when there is free space on the right
+// standing orders of this market: dashed line at the order price, label at the right edge
+g.font = '11px "IBM Plex Mono", monospace';
+for (const o of orders) for (const [px, tag] of [[o.price, o.type === 'limit' ? 'L' : 'S'], ...(o.type === 'stopLimit' ? [[o.limit, 'L']] : [])]) {
+  if (px == null || px < lo || px > hi) continue;
+  const y = Y(px), c = col(o.side === 'buy' ? '--bull' : '--bear');
+  g.strokeStyle = g.fillStyle = c; g.lineWidth = 1; g.setLineDash([2, 3]);
+  g.beginPath(); g.moveTo(pad.l, y); g.lineTo(W - pad.r, y); g.stroke(); g.setLineDash([]);
+  g.fillText(`${o.side === 'buy' ? 'K' : 'V'}${tag} ${num(o.qty)}`, W - pad.r - 64, y - 3);
+}
+// today: thin vertical line when there is free space on the right
   if (last > day) { g.strokeStyle = col('--ink-3'); g.setLineDash([2, 4]); g.beginPath(); g.moveTo(X(day) + xw / 2, pad.t); g.lineTo(X(day) + xw / 2, H - pad.b); g.stroke(); g.setLineDash([]); }
   // candles
   for (let j = a; j <= end; j++) {
