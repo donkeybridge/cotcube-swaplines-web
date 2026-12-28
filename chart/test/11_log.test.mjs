@@ -60,3 +60,33 @@ describe('Logarithmische Linien', () => {
     assert.deepEqual((await decodeTolerance(text, 0.031)).l, [row]);
   });
 });
+
+describe('Mindestlänge', () => {
+  it('kürzere Linien zählen nicht', () => {
+    const raw = decodeRows([['lr', [100, 4, 5], RATE * 1e6, null]], { bars, tick: 0.1, space: 'log' }); // 10 Tage lang
+    const sel = { l: new Set(['q', '1', '5', 's']), s: new Set(['l']), ratio: 0 }, o = { asOf: 150, N: bars.length, sel, view: { a: 0, b: 200 } };
+    assert.equal(linesInView(raw, o).length, 1);
+    assert.equal(linesInView(raw, { ...o, minLength: 20 }).length, 0);
+  });
+});
+
+describe('Schere', async () => {
+  const { scissorDays } = await import('../core.mjs');
+  // flat market around 100 (high 101, low 99) with dates in range; a falling resistance from 106 and a rising support
+  // from 94 (both log, three touches each) meet at day 140
+  const B = Array.from({ length: 200 }, (_, t) => ({ d: `2016-${String(1 + (t >> 5)).padStart(2, '0')}-${String(1 + (t % 28)).padStart(2, '0')}`, o: 100, h: 101, l: 99, c: 100 }));
+  const up = { s: 'u', d: 'f', t: [40, 60, 80], e: 80, b: null, m: -0.001, p: Math.log(106), log: true };
+  const dn = { s: 'l', d: 'r', t: [40, 60, 80], e: 80, b: null, m: 0.001, p: Math.log(94), log: true };
+  it('erster Tag, an dem sich die beiden innerhalb von 20 Tagen treffen', () => {
+    const days = scissorDays([up, dn], { bars: B, minLength: 20, horizon: 20, from: '2000-01-01', to: '2099-12-31' });
+    const cu = up.p - up.m * up.e, cw = dn.p - dn.m * dn.e, apex = (cw - cu) / (up.m - dn.m);
+    const first = [...days.keys()][0];
+    assert.equal(days.size, 1);
+    assert.equal(first, Math.max(80, Math.ceil(apex - 20)));
+    assert.equal(days.get(first)[0].up, `uf40${up.m}`);
+  });
+  it('kein Signal, wenn eine Linie zu kurz ist', () => {
+    const short = { ...dn, t: [70, 75, 80] };
+    assert.equal(scissorDays([up, short], { bars: B, minLength: 20, from: '2000-01-01', to: '2099-12-31' }).size, 0);
+  });
+});

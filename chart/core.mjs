@@ -75,11 +75,11 @@ function minRatio(t, upto = t.length) {
 
 // state of a line known at the close of day D: touches <= D, >= 3 separate points, >= 8 days between first and
 // last known touch, not broken before D (a break on D itself is known at its close and stays)
-export function snapshot(l, D) {
+export function snapshot(l, D, minLength = 8) {
   let k = 0; while (k < l.t.length && l.t[k] <= D) k++;
   if (!k) return null;
   const t = k === l.t.length ? l.t : l.t.slice(0, k), e = t[k - 1];
-  if (separate(t) < 3 || e - t[0] < 8 || (l.b != null && l.b < D)) return null;
+  if (separate(t) < 3 || e - t[0] < minLength || (l.b != null && l.b < D)) return null;
   return { ...l, t, e, p: l.p - l.m * (l.e - e) };
 }
 
@@ -103,7 +103,8 @@ function lineIndex(raw) {
 // lines to draw for a view: same result as snapshot + time-window filter over all lines, but cheap tests on
 // typed arrays first; objects are only created for lines that survive. With a price box (y0, y1) lines whose
 // drawn part lies completely above or below it are dropped (vertical culling).
-export function linesInView(raw, { asOf = null, N, sel, view, y0 = -Infinity, y1 = Infinity, lastBar = N - 1 }) {
+// minLength: days between first and last (known) touch a line needs to count (default: the finder's own 8)
+export function linesInView(raw, { asOf = null, N, sel, view, y0 = -Infinity, y1 = Infinity, lastBar = N - 1, minLength = null }) {
   const { start, from, brk, last } = lineIndex(raw), out = [];
   for (let i = 0; i < raw.length; i++) {
     if (start[i] > view.b) continue;
@@ -117,8 +118,8 @@ export function linesInView(raw, { asOf = null, N, sel, view, y0 = -Infinity, y1
       const pa = priceAt(r, a), pb = priceAt(r, b);
       if (Math.max(pa, pb) < y0 || Math.min(pa, pb) > y1) continue;
     } else if (y0 !== -Infinity || y1 !== Infinity) continue;
-    const l = asOf === null ? r : snapshot(r, asOf);
-    if (!l) continue;
+    const l = asOf === null ? r : snapshot(r, asOf, minLength ?? 8);
+    if (!l || (minLength != null && l.e - l.t[0] < minLength)) continue;
     if (!sel.l.has(lengthClass(l.e - l.t[0])) || minRatio(l.t) < sel.ratio - 1e-9) continue;
     out.push(l);
   }
@@ -157,6 +158,41 @@ export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from
     }
   }
   return byDay;
+}
+
+// scissors: on day D a falling resistance (uf) lies above the bar and a rising support (lr) below it, both known
+// and unbroken at D, at least minLength days long and with min_ratio, and the two lines meet within the next
+// `horizon` days. The signal day is the first day a pair fulfils this. Map(day -> [{ up, down, apex }]) with the
+// lines' keys and the days until they meet; days inside [from, to].
+export function scissorDays(raw, { bars, ratio = 0, minLength = 20, horizon = 20, from = '2015-01-01', to = '2025-12-31' }) {
+  const N = bars.length;
+  let a = bars.findIndex(b => b.d >= from), z = bars.findLastIndex(b => b.d <= to);
+  if (a < 0 || z < a) { a = 0; z = N - 1; }
+  const keyOf = l => `${l.s}${l.d}${l.t[0]}${l.m}`;
+  const cand = raw.filter(l => (l.s === 'u' && l.d === 'f') || (l.s === 'l' && l.d === 'r'));
+  const out = new Map(), active = new Set();
+  for (let d = a; d <= z; d++) {
+    const ups = [], downs = [];
+    for (const r of cand) {
+      if (r.t[0] > d || (r.b != null && r.b <= d)) continue;
+      const l = snapshot(r, d, minLength);
+      if (!l || minRatio(l.t) < ratio - 1e-9) continue;
+      const px = priceAt(l, d);
+      if (l.s === 'u' ? px >= bars[d].h : px <= bars[d].l) (l.s === 'u' ? ups : downs).push(l);
+    }
+    const now = new Set();
+    for (const u of ups) for (const w of downs) {
+      // in the lines' own space both are straight: value(j) = c + m·j with c = p - m·e
+      if (u.log !== w.log || Math.abs(u.m - w.m) < 1e-15) continue;
+      const cu = u.p - u.m * u.e, cw = w.p - w.m * w.e, j = (cw - cu) / (u.m - w.m);
+      if (!(j > d && j <= d + horizon)) continue;
+      const k = keyOf(u) + '|' + keyOf(w);
+      now.add(k);
+      if (!active.has(k)) { if (!out.has(d)) out.set(d, []); out.get(d).push({ up: keyOf(u), down: keyOf(w), apex: Math.ceil(j - d) }); }
+    }
+    active.clear(); now.forEach(k => active.add(k));
+  }
+  return out;
 }
 
 export function pickSignal(byDay, rng) {
