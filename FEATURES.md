@@ -4,6 +4,15 @@ Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge obe
 
 ## UAT
 
+### Live: Spieldatum = echtes Datum (2026-12-28)
+Erreicht ein Markt eines Kontos das Ende der Daten (Spieldatum = echtes Datum, Handel gegen Live-Daten), gibt es an
+Samstagen, Sonn- und Feiertagen keine neuen Kurse. Abfangen:
+- kein „Daten zu Ende“, sondern „wartet auf den nächsten Kurs“; die Kerze kommt nach, sobald der Abruf sie liefert
+- US-Feiertage (CME geschlossen) sind im deutschen Kalender Handelstage: keine Kerze erwarten, kein Fehler
+- der tägliche Abruf läuft erst morgens (06:15) mit abgeschlossenen Tagen: um 22:30 ist der Tageskurs noch nicht da,
+  ein Live-Markt läuft sonst dauerhaft einen Tag hinterher (Zeitpunkt der Kerze oder des Abrufs anpassen)
+- Datum verbergen entfällt in diesem Fall
+
 ### Termine für Marktdaten je Kontrakt ankündigen und verkünden (2026-12-27)
 Statt eines historischen Wochentags: Der Spielleiter kündigt für jeden Kontrakt einer Sitzung die anstehenden
 Veröffentlichungen an („in 2 Handelstagen: EIA-Lagerdaten“) und meldet nach der Veröffentlichung das Ergebnis
