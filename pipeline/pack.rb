@@ -1,23 +1,24 @@
 # Packs the results of one market for the chart:
 #   market_<S>.json     bars (adjusted), rolls with adjustment factor, contract data, meta
-#   v2/lines_<S>_<dev>.txt   per-tolerance format: line 1 = JSON header {v, tols, n}, then one line per tolerance
-#                            (base64 of gzipped JSON {n, l}) in header order, so one tolerance decodes on its own;
-#                            slope in ticks per day with 3 decimals (error < 1 tick over 1250 days; keeps a version under 256 MB)
-#   lines_<S>_<dev>.txt      old format (base64 of gzipped JSON of all tolerances), kept until the chart reads v2
+#   v3/lines_<S>_lin.txt     lines on prices, v3/lines_<S>_log.txt lines on ln prices; tolerance steps per market from
+#                            contracts.json ("tol"), deviation −0.5/+2. Line 1 = JSON header {v, space, tols, n}, then one
+#                            line per tolerance (base64 of gzipped JSON {n, l}) in header order, so one decodes on its own.
+#                            Rows [side+dir, first touch + deltas, slope, break − last touch]; slope lin in ticks per day
+#                            (3 decimals), log in ln units × 1e6 per day (2 decimals); anchor = high/low (lin) or its ln (log)
+#                            at the last touch.
 # Usage: ruby pack.rb <SYM> <dest>
 require "csv"; require "json"; require "zlib"; require "base64"; require "fileutils"
 OUT = ENV.fetch("OUT", "/tmp/swaptest/all"); SER = ENV.fetch("SER", "/var/cotcube/swaplines/series"); BARDATA = ENV.fetch("BARDATA", "/var/cotcube/bardata/daily")
 TICK_FIX = { "SB" => 0.01, "KC" => 0.05, "CT" => 0.01, "J6" => 0.00005 }
 CAT_DE = { "currencies" => "Währungen", "energies" => "Energie", "grains" => "Getreide", "indices" => "Indizes",
            "interest" => "Zinsen", "meats" => "Fleisch", "metals" => "Metalle", "softs" => "Softs" }
-TOLS = [1, 2, 5, 10, 20, 50]
 use = CSV.read("#{SER}/../usability.csv", headers: true).to_h { |r| [r["symbol"], r] }
 symbols = CSV.read(ENV.fetch("SYMBOLS", "/usr/local/etc/cotcube/symbols.csv")).to_h { |r| [r[1], r] }
 contracts = JSON.parse(File.read(File.join(__dir__, "contracts.json")))
 sig = ->(x, n) { x.zero? ? 0.0 : x.round(n - 1 - Math.log10(x.abs).floor) }
 
 sym = ARGV[0]; dest = ARGV[1]
-FileUtils.mkdir_p("#{dest}/v2")
+FileUtils.mkdir_p("#{dest}/v3")
 tick = TICK_FIX[sym] || use[sym]["ticksize"].to_f
 tick_value = symbols[sym][7].to_f
 dec = [[-Math.log10(tick).floor + 1, 0].max, 8].min
@@ -42,22 +43,22 @@ c = contracts[sym] || { "small" => [], "margin_pct" => nil }
 name = symbols[sym][13].to_s.strip.empty? ? c["name"].to_s : symbols[sym][13].to_s.split.map(&:capitalize).join(" ")
 meta = { sym: sym, name: name, cat: CAT_DE[use[sym]["type"]],
          tick: tick, dec: dec, tick_value: tick_value, multiplier: sig.(tick_value / tick, 10),
-         small: c["small"], margin_pct: c["margin_pct"], verdict: use[sym]["verdict"], from: bars.first[0], to: bars.last[0] }
+         small: c["small"], margin_pct: c["margin_pct"], tol: c["tol"], dev: "0.5-2", verdict: use[sym]["verdict"], from: bars.first[0], to: bars.last[0] }
 File.write("#{dest}/market_#{sym}.json", JSON.generate(meta.merge(bars: bars, rolls: rolls)))
 
-%w[0-0 0.5-2 1-4].each do |dev|
+SLOPE = { "lin" => ->(m) { (m / tick).round(3) }, "log" => ->(m) { (m * 1e6).round(2) } }
+DIR = { "lin" => ->(t) { "lin_t#{t}" }, "log" => ->(t) { "log_p#{t}" } }
+%w[lin log].each do |space|
   out = {}
-  TOLS.each do |t|
-    f = "#{OUT}/#{sym}/t#{t}_d#{dev}/viz.json"
-    next unless File.exist?(f)
+  (c.dig("tol", space) || []).each do |t|
+    f = "#{OUT}/#{sym}/#{DIR[space].(t)}/viz.json"
+    next warn("#{sym}: #{f} fehlt") unless File.exist?(f)
     j = JSON.parse(File.read(f))
-    # compact: [side+dir, touches as first index + deltas, slope in ticks per day, break - last touch]; last touch = detection day, anchor = bar high/low there
-    out[t] = { n: j["lines"].size, l: j["lines"].map { |l| tt = l["t"]; [l["s"] + l["d"], [tt[0]] + tt.each_cons(2).map { |a, b| b - a }, (l["m"] / tick).round(3), l["b"] && l["b"] - tt.last] } }
+    out[t] = { n: j["lines"].size, l: j["lines"].map { |l| tt = l["t"]; [l["s"] + l["d"], [tt[0]] + tt.each_cons(2).map { |a, b| b - a }, SLOPE[space].(l["m"]), l["b"] && l["b"] - tt.last] } }
   end
-  File.write("#{dest}/lines_#{sym}_#{dev}.txt", Base64.strict_encode64(Zlib.gzip(JSON.generate(out), level: 9)))
-  header = { v: 2, tols: out.keys, n: out.transform_values { |s| s[:n] } }
-  body = out.values.map { |s| Base64.strict_encode64(Zlib.gzip(JSON.generate(s), level: 9)) }
-  File.write("#{dest}/v2/lines_#{sym}_#{dev}.txt", ([JSON.generate(header)] + body).join("\n") + "\n")
+  header = { v: 3, space: space, tols: out.keys, n: out.transform_values { |x| x[:n] } }
+  body = out.values.map { |x| Base64.strict_encode64(Zlib.gzip(JSON.generate(x), level: 9)) }
+  File.write("#{dest}/v3/lines_#{sym}_#{space}.txt", ([JSON.generate(header)] + body).join("\n") + "\n")
 end
 puts JSON.generate(meta)
 # index of all packed markets for the dropdown

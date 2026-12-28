@@ -11,15 +11,15 @@ async function longLog() {
   const ev = [];
   const t = d => new Date(Date.parse('2027-01-04T21:00:00Z') + d * 86400000).toISOString();
   const add = async (d, type, data) => ev.push(await append(ev, { session: 'L', ts: t(d), type, data }));
-  await add(0, 'session.start', { startCapital: 20000, market: 'CL', asOf: { i: 100, d: '2011-03-01' }, multiplier: 1000, tick: 0.01, ruleset: 1, data: 'x' });
+  await add(0, 'session.start', { startCapital: 20000, ruleset: 1, data: 'x', legs: [{ market: 'CL', asOf: { i: 100, d: '2011-03-01' }, multiplier: 1000, tick: 0.01, marginPct: 8 }] });
   for (let d = 1; d <= 90; d++) {
     if (checkpointDue(ev, t(d))) ev.push(await checkpointEvent(ev, t(d)));
     const px = 80 + Math.sin(d / 5) * 3;
     if (d % 10 === 1) {
-      await add(d, 'order.place', { id: `o${d}`, side: d % 20 === 1 ? 'buy' : 'sell', type: 'market', qty: 0.5, price: null, validity: { until: null } });
-      await add(d, 'fill', { orderId: `o${d}`, side: d % 20 === 1 ? 'buy' : 'sell', qty: 0.5, price: px, fee: 1 });
+      await add(d, 'order.place', { market: 'CL', id: `o${d}`, side: d % 20 === 1 ? 'buy' : 'sell', type: 'market', qty: 0.5, price: null, validity: { until: null } });
+      await add(d, 'fill', { market: 'CL', orderId: `o${d}`, side: d % 20 === 1 ? 'buy' : 'sell', qty: 0.5, price: px, fee: 1 });
     }
-    await add(d, 'day.settle', { i: 100 + d, bar: { o: px, h: px + 0.5, l: px - 0.5, c: px, f: 1.05 } });
+    await add(d, 'day.settle', { market: 'CL', i: 100 + d, bar: { o: px, h: px + 0.5, l: px - 0.5, c: px, f: 1.05 } });
   }
   return ev;
 }
@@ -35,10 +35,10 @@ describe('Kontrollpunkte', () => {
   it('Zustand ab letztem Kontrollpunkt = Zustand aus der ganzen Kette', async () => {
     const ev = await longLog();
     const full = await replay(ev, { useCheckpoints: false }), fast = await replay(ev);
-    assert.deepEqual(fast.position, full.position);
+    assert.deepEqual(fast.legs.CL.position, full.legs.CL.position);
     assert.ok(Math.abs(fast.cash - full.cash) < 1e-9);
     assert.ok(Math.abs(equity(fast) - equity(full)) < 1e-9);
-    assert.equal(fast.day, full.day);
+    assert.equal(fast.legs.CL.day, full.legs.CL.day);
     assert.ok(fast.replayed < full.replayed, `nur Rest nachgespielt (${fast.replayed} statt ${full.replayed})`);
   });
 });

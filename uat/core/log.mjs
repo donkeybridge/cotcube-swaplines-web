@@ -2,9 +2,9 @@
 // old schema versions are lifted in memory by migrate.mjs.
 import { canonical, sha256Hex } from './canon.mjs';
 
-export const SCHEMA = 2;
+export const SCHEMA = 3;
 export const TYPES = new Set(['session.start', 'order.place', 'order.modify', 'order.cancel', 'order.stash', 'order.restore',
-  'order.autocancel', 'fill', 'day.settle', 'pause.skip', 'ruleset.change', 'checkpoint']);
+  'order.autocancel', 'fill', 'day.settle', 'pause.skip', 'ruleset.change', 'checkpoint', 'margin.call', 'margin.clear']);
 
 export async function hashOf(ev) {
   const { hash, ...rest } = ev;

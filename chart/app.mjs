@@ -6,21 +6,27 @@ import {
 } from './core.mjs';
 
 const DEFAULTS = {
-  market: 'GC', tol: 5, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
+  market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 },
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
 const persist = () => saveSettings(storage, settings);
 
-const TOLS = [1, 2, 5, 10, 20, 50];
-const devFile = d => d === '0' ? '0-0' : d;
+// tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
+// computed for deviation −0.5/+2 only, the other deviation buttons stay greyed out
+const DEV = '0.5-2';
+const SPACE_TXT = { log: 'logarithmisch', lin: 'linear' };
 const DEV_TXT = { '0': 'keine Deviation', '0.5-2': 'Deviation −0,5 bis +2 Tage (Richtung heute / Vergangenheit, nur für Berührungen)',
   '1-4': 'Deviation −1 bis +4 Tage (Richtung heute / Vergangenheit, nur für Berührungen)' };
 
 let MK = null, bars = [], N = 0, TICK = 0.1, DEC = 2, rolls = [];
-let curSym = settings.market, curTol = TOLS.includes(settings.tol) ? settings.tol : 5, curDev = settings.dev;
+let curSym = settings.market, curSpace = settings.space === 'lin' ? 'lin' : 'log', curLevel = Math.max(0, Math.min(2, settings.level | 0));
+const curDev = DEV;
+const tolsOf = (space = curSpace) => MK?.tol?.[space] ?? [];
+const curTolOf = () => tolsOf()[curLevel];
+const tolText = (t = curTolOf()) => t == null ? '–' : curSpace === 'log' ? `${num(t, 3)} %` : `${t} Ticks = ${num(t * TICK)}`;
 let curSet = null, curRaw = [];
 let asOf = null, showFuture = false, pinMode = false;
 const pinned = new Set(), pendingPins = new Set();
@@ -60,12 +66,12 @@ let marketCache, setCache;
 function makeCaches() {
   marketCache = createCache({ limit: Math.max(1, settings.retention), load: sym => fetchJSON(`market_${sym}.json`) });
   setCache = createCache({ limit: Math.max(3, settings.retention * 3), load: key => {
-    const [sym, dev, tol] = key.split('|');
-    return fetchSet(`v2/lines_${sym}_${dev}.txt`, tol).then(set => ({ set, raw: null }));
+    const [sym, space, tol] = key.split('|');
+    return fetchSet(`v3/lines_${sym}_${space}.txt`, tol).then(set => ({ set, raw: null, space }));
   } });
 }
 makeCaches();
-const setKey = (sym = curSym, dev = curDev, tol = curTol) => `${sym}|${devFile(dev)}|${tol}`;
+const setKey = (sym = curSym, space = curSpace, tol = curTolOf()) => `${sym}|${space}|${tol}`;
 
 // ---- canvas -------------------------------------------------------------------------------------------------
 const cv = $('cv'), ctx = cv.getContext('2d'), tip = $('tip');
@@ -122,7 +128,14 @@ function prep(l) {
   const ratio = len ? Math.max(0, ...inner.map(j => Math.min(j - l.t[0], l.e - j))) / len : 0;
   return { key: `${l.s}${l.d}${l.t[0]}${l.m}`, side: l.s, dir: l.d, t: l.t, pts, len, start: l.t[0], det: l.e, brk: l.b, m: l.m, ratio,
            end: l.b ?? (asOf === null ? Math.min(l.e + 30, N - 1) : N - 1), cls: len > 1250 ? '5' : len > 250 ? '1' : len > 63 ? 'q' : 's',
-           price: j => priceAt(l, j) };
+           price: j => priceAt(l, j), log: l.log };
+}
+// path of a line from bar j0 to j1: straight for linear lines, short segments for log lines (curves on the price axis)
+function linePath(S, l, j0, j1) {
+  ctx.beginPath(); ctx.moveTo(S.x(j0), S.y(l.price(j0)));
+  const n = l.log ? Math.max(1, Math.ceil(Math.abs(S.x(j1) - S.x(j0)) / 6)) : 1;
+  for (let k = 1; k <= n; k++) { const j = j0 + (j1 - j0) * k / n; ctx.lineTo(S.x(j), S.y(l.price(j))); }
+  ctx.stroke();
 }
 
 function draw() {
@@ -132,7 +145,7 @@ function draw() {
   const S = scales(), level = detailLevel(S.span, settings.lod);
   applyLocks(level);
   const cInk3 = css('--ink-3'), cGrid = css('--grid'), cCandle = css('--candle'), cSurf = css('--surface');
-  const cSide = { u: css('--supply'), l: css('--demand') };
+  const cSide = { u: css('--supply'), l: css('--demand') }, cCounter = css('--ink-3');
   ctx.font = '11px ' + css('--mono');
   ctx.fillStyle = cInk3; ctx.strokeStyle = cGrid; ctx.lineWidth = 1;
   const step = niceStep(S.y1 - S.y0, 6);
@@ -213,16 +226,18 @@ function draw() {
   const focus = hover ?? activeRow;
   const dim = focus !== null || pinned.size > 0;
   const drawLine = (l, strong, isFresh = false) => {
-    const c = cSide[l.side], end = Math.min(l.end, lb);
+    // counter lines (rising resistance, falling support) greyed out on request; only uf and lr give signals
+    const counter = settings.counterGrey && (l.side === 'u' ? l.dir === 'r' : l.dir === 'f');
+    const c = counter && !strong ? cCounter : cSide[l.side], end = Math.min(l.end, lb);
     if (isFresh) { // halo under the line
       ctx.globalAlpha = 0.35; ctx.strokeStyle = css('--fresh'); ctx.lineWidth = 9; ctx.setLineDash([]); ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(S.x(l.start), S.y(l.price(l.start))); ctx.lineTo(S.x(end), S.y(l.price(end))); ctx.stroke(); ctx.lineCap = 'butt';
+      linePath(S, l, l.start, end); ctx.lineCap = 'butt';
     }
-    ctx.globalAlpha = !dim ? (l.cls === '5' ? 0.9 : 0.7) : strong ? 1 : 0.12;
+    ctx.globalAlpha = (!dim ? (l.cls === '5' ? 0.9 : 0.7) : strong ? 1 : 0.12) * (counter && !strong ? 0.45 : 1);
     ctx.strokeStyle = c; ctx.lineWidth = strong ? 3 : l.cls === '5' ? 2 : 1.5; ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(S.x(l.start), S.y(l.price(l.start))); ctx.lineTo(S.x(l.det), S.y(l.price(l.det))); ctx.stroke();
+    linePath(S, l, l.start, l.det);
     ctx.setLineDash([4, 4]); ctx.lineWidth = strong ? 2 : 1.25;
-    ctx.beginPath(); ctx.moveTo(S.x(l.det), S.y(l.price(l.det))); ctx.lineTo(S.x(end), S.y(l.price(end))); ctx.stroke();
+    linePath(S, l, l.det, end);
     ctx.setLineDash([]);
     if (strong || pxPerBar > 1.5) {
       ctx.fillStyle = c; ctx.strokeStyle = cSurf; ctx.lineWidth = 2;
@@ -396,36 +411,36 @@ const tolIn = $('tol'), tolOut = $('tol-out'), asofOut = $('asof-out');
 function updateMeta() {
   $('meta').textContent =
     `Kurse: angepasste Endlosreihe (rückwärts verkettet, Faktor je Rollen); die Werte weichen deshalb vom damals notierten Preis ab. ` +
-    `Toleranz ${curTol} Ticks = ${num(curTol * TICK)} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch = erstes Tagestief bzw. -hoch jenseits der Linie. ` +
+    `Linien ${SPACE_TXT[curSpace]}, Toleranz ${tolText()} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch = erstes Tagestief bzw. -hoch jenseits der Linie. ` +
     `${DEV_TXT[curDev]}. Bei dieser Einstellung ${(curSet?.n ?? 0).toLocaleString('de-DE')} Linien insgesamt.` +
     (MK.verdict === 'grob' ? ' Achtung: Markt ist für Swaplines grob aufgelöst (tägliche Spanne unter 20 Ticks).' : '');
 }
 let lineReq = 0;
 async function loadLines() {
   const req = ++lineReq, key = setKey();
-  tolOut.textContent = `${curTol} Ticks …`;
+  tolOut.textContent = `${tolText()} …`;
   asofOut.textContent = asOf === null ? '' : fmt(bars[asOf].d) + (signalInfo && signalInfo.day === asOf ? ` · ${signalInfo.text}` : '');
   try {
     const entry = await setCache.get(key);
     if (req !== lineReq) return;
     if (!entry.set) throw new Error('Toleranz fehlt');
-    entry.raw ??= decodeRows(entry.set.l, { bars, tick: TICK });
+    entry.raw ??= decodeRows(entry.set.l, { bars, tick: TICK, space: entry.space });
     curSet = entry.set; curRaw = entry.raw;
     pendingPins.forEach(k => pinned.add(k)); pendingPins.clear();
     $('pin-clear').hidden = pinned.size === 0;
     hover = null; activeRow = null; tableKey = '';
-    tolOut.textContent = `${curTol} Ticks = ${num(curTol * TICK)}`;
+    tolOut.textContent = tolText();
     updateMeta(); draw();
     prefetch();
   } catch (e) {
-    if (req === lineReq) tolOut.textContent = `${curTol} Ticks – Daten fehlen`;
+    if (req === lineReq) tolOut.textContent = `${tolText()} – Daten fehlen`;
   }
 }
 // load the neighbouring tolerances of the current market in idle time, as far as the cache limit allows
 function prefetch() {
   if (!settings.prefetch) return;
-  const k = TOLS.indexOf(curTol), sym = curSym, dev = curDev;
-  const next = [TOLS[k + 1], TOLS[k - 1]].filter(Boolean).map(t => setKey(sym, dev, t)).filter(key => !setCache.has(key));
+  const tols = tolsOf(), sym = curSym, space = curSpace;
+  const next = [tols[curLevel + 1], tols[curLevel - 1]].filter(t => t != null).map(t => setKey(sym, space, t)).filter(key => !setCache.has(key));
   const idle = window.requestIdleCallback ?? (fn => setTimeout(fn, 400));
   next.slice(0, Math.max(0, settings.retention * 3 - 1 - 1)).forEach(key => idle(() => { if (curSym === sym) setCache.get(key).catch(() => {}); }));
 }
@@ -452,7 +467,7 @@ const clearFresh = () => { if (fresh.size) { fresh = new Set(); tableKey = ''; }
 async function randomSignal() {
   if (!curSet) await loadLines();
   if (!curSet) return;
-  const byDay = signalDays(curSet, { bars, tick: TICK, ratio: sel.ratio, near: settings.near });
+  const byDay = signalDays(curSet, { bars, tick: TICK, ratio: sel.ratio, near: settings.near, space: curSpace });
   const day = pickSignal(byDay, Math.random);
   if (day === null) { asofOut.textContent = 'Kein Signal 2010–2020 bei dieser Einstellung.'; return; }
   const sig = byDay.get(day);
@@ -488,8 +503,9 @@ const syncChips = () => {
   document.querySelectorAll('[data-l]').forEach(b => b.setAttribute('aria-pressed', sel.l.has(b.dataset.l)));
   document.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', sel.s.has(b.dataset.s)));
   document.querySelectorAll('[data-dev]').forEach(b => b.setAttribute('aria-pressed', b.dataset.dev === curDev));
+  document.querySelectorAll('[data-space]').forEach(b => b.setAttribute('aria-pressed', b.dataset.space === curSpace));
   document.querySelectorAll('[data-cot]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.cot === cotLb));
-  tolIn.value = TOLS.indexOf(curTol);
+  tolIn.value = curLevel;
   $('ratio').value = sel.ratio; $('ratio-out').textContent = sel.ratio === 0 ? 'aus' : sel.ratio.toFixed(2).replace('.', ',');
 };
 const toggle = (attr, set) => document.querySelectorAll(`[data-${attr}]`).forEach(b => b.addEventListener('click', () => {
@@ -499,8 +515,12 @@ const toggle = (attr, set) => document.querySelectorAll(`[data-${attr}]`).forEac
   clearFresh(); tableKey = ''; draw();
 }));
 toggle('l', sel.l); toggle('s', sel.s);
-tolIn.addEventListener('input', () => { clearFresh(); curTol = TOLS[+tolIn.value]; loadLines(); });
-document.querySelectorAll('[data-dev]').forEach(b => b.addEventListener('click', () => { clearFresh(); curDev = b.dataset.dev; syncChips(); loadLines(); }));
+$('counter-grey').setAttribute('aria-pressed', settings.counterGrey);
+$('counter-grey').addEventListener('click', () => { settings.counterGrey = !settings.counterGrey; $('counter-grey').setAttribute('aria-pressed', settings.counterGrey); persist(); draw(); });
+tolIn.addEventListener('input', () => { clearFresh(); curLevel = +tolIn.value; loadLines(); });
+document.querySelectorAll('[data-space]').forEach(b => b.addEventListener('click', () => { clearFresh(); curSpace = b.dataset.space; syncChips(); loadLines(); }));
+// only −0.5/+2 is computed; the other deviations stay visible but greyed out
+document.querySelectorAll('[data-dev]').forEach(b => { if (b.dataset.dev !== DEV) { b.disabled = true; b.title = 'Für diese Deviation sind keine Linien gerechnet'; } });
 $('ratio').addEventListener('input', () => {
   sel.ratio = +$('ratio').value;
   $('ratio-out').textContent = sel.ratio === 0 ? 'aus' : sel.ratio.toFixed(2).replace('.', ',');
@@ -571,7 +591,7 @@ SET_FIELDS.forEach(([id, set, get]) => {
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
-  Object.assign(settings, { market: curSym, tol: curTol, dev: curDev, lengths: [...sel.l], sides: [...sel.s], ratio: sel.ratio, cot: cotLb });
+  Object.assign(settings, { market: curSym, space: curSpace, level: curLevel, dev: curDev, lengths: [...sel.l], sides: [...sel.s], ratio: sel.ratio, cot: cotLb });
   $('set-note').textContent = persist() ? 'Gespeichert. Der Chart startet künftig mit dieser Auswahl.' : 'Speichern nicht möglich (Browser-Speicher gesperrt).';
 });
 $('set-reset').addEventListener('click', () => {

@@ -27,6 +27,14 @@ for (const [name, make] of [['Speicher im Arbeitsspeicher', () => memoryStore()]
       await s.set('uat/a/1', 1); await s.set('uat/a/2', 2); await s.set('uat/b/1', 3);
       assert.deepEqual((await s.list('uat/a/')).sort(), ['uat/a/1', 'uat/a/2']);
     });
+    it('delete entfernt einen Schlüssel, andere bleiben; fehlender Schlüssel ist kein Fehler', async () => {
+      const s = make();
+      await s.set('uat/a/1', 1); await s.set('uat/a/2', 2);
+      await s.delete('uat/a/1');
+      assert.equal(await s.get('uat/a/1'), null);
+      assert.deepEqual(await s.list('uat/a/'), ['uat/a/2']);
+      await s.delete('fehlt');
+    });
   });
 }
 
@@ -57,6 +65,8 @@ describe('Server-Speicher (Platzhalter bis Phase 5)', () => {
     const s = serverStore(backend);
     await s.set('k', { a: 1 });
     assert.deepEqual(await s.get('k'), { a: 1 });
-    assert.deepEqual(await s.list('k'), ['k']);
-  });
+  assert.deepEqual(await s.list('k'), ['k']);
+  await s.delete('k');
+  assert.equal(await s.get('k'), null);
+});
 });

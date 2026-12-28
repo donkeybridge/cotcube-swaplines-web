@@ -1,0 +1,396 @@
+{
+ "version": 2,
+ "expect": {
+  "cash": 49099.75,
+  "equity": 50089.75
+ },
+ "events": [
+  {
+   "v": 2,
+   "seq": 0,
+   "ts": "2027-01-04T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "session.start",
+   "data": {
+    "startCapital": 50000,
+    "market": "GC",
+    "asOf": {
+     "i": 3000,
+     "d": "2012-11-02"
+    },
+    "multiplier": 100,
+    "tick": 0.1,
+    "ruleset": 1,
+    "data": "v2-rolls"
+   },
+   "prev": null,
+   "hash": "d7cbd4342f3cf44c440561ad5c45209562850b3ff6e656706e688abee3c1f826"
+  },
+  {
+   "v": 2,
+   "seq": 1,
+   "ts": "2027-01-04T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.place",
+   "data": {
+    "id": "o1",
+    "side": "buy",
+    "type": "stop",
+    "qty": 0.5,
+    "price": 1700,
+    "validity": {
+     "until": 1
+    }
+   },
+   "prev": "d7cbd4342f3cf44c440561ad5c45209562850b3ff6e656706e688abee3c1f826",
+   "hash": "201314a0f5150fcc895bd71ccd14090ac009981e1a31ac74ee57653b42f8c8f7"
+  },
+  {
+   "v": 2,
+   "seq": 2,
+   "ts": "2027-01-04T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.place",
+   "data": {
+    "id": "o2",
+    "side": "sell",
+    "type": "stop",
+    "qty": 0.5,
+    "price": 1650,
+    "validity": {
+     "until": null
+    }
+   },
+   "prev": "201314a0f5150fcc895bd71ccd14090ac009981e1a31ac74ee57653b42f8c8f7",
+   "hash": "3fced8f03589f46ad35d3eeb1ccbcbdca8b543b07a7360076008aa05bd496920"
+  },
+  {
+   "v": 2,
+   "seq": 3,
+   "ts": "2027-01-05T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "day.settle",
+   "data": {
+    "i": 3001,
+    "bar": {
+     "o": 1695,
+     "h": 1712,
+     "l": 1690,
+     "c": 1708,
+     "f": 1.2
+    }
+   },
+   "prev": "3fced8f03589f46ad35d3eeb1ccbcbdca8b543b07a7360076008aa05bd496920",
+   "hash": "723d15437945aa0ae6632e10228278b8072c9ef7ee6a312e2253c55c6b40237f"
+  },
+  {
+   "v": 2,
+   "seq": 4,
+   "ts": "2027-01-05T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "fill",
+   "data": {
+    "orderId": "o1",
+    "side": "buy",
+    "qty": 0.5,
+    "price": 1700,
+    "fee": 2.5
+   },
+   "prev": "723d15437945aa0ae6632e10228278b8072c9ef7ee6a312e2253c55c6b40237f",
+   "hash": "bbdbeed8c4434bf905a0485380fba00cc4125cbfef94c6343a3ec301af231254"
+  },
+  {
+   "v": 2,
+   "seq": 5,
+   "ts": "2027-01-05T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.modify",
+   "data": {
+    "id": "o2",
+    "price": 1680
+   },
+   "prev": "bbdbeed8c4434bf905a0485380fba00cc4125cbfef94c6343a3ec301af231254",
+   "hash": "02c09de93ca085aaa97f1cca390f86b099a5cdb49e82231c40ca09c62e8c8943"
+  },
+  {
+   "v": 2,
+   "seq": 6,
+   "ts": "2027-01-06T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.stash",
+   "data": {
+    "id": "o2"
+   },
+   "prev": "02c09de93ca085aaa97f1cca390f86b099a5cdb49e82231c40ca09c62e8c8943",
+   "hash": "6d95baefa9de13f8178e537cc12d923e1fb3e83c93513d7bf076b0d509dee6c5"
+  },
+  {
+   "v": 2,
+   "seq": 7,
+   "ts": "2027-01-06T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.place",
+   "data": {
+    "id": "o3",
+    "side": "buy",
+    "type": "limit",
+    "qty": 0.25,
+    "price": 1702,
+    "validity": {
+     "until": 3
+    }
+   },
+   "prev": "6d95baefa9de13f8178e537cc12d923e1fb3e83c93513d7bf076b0d509dee6c5",
+   "hash": "4fe86c9542fdb5fae050f03110c14369a30440ff80830c7e2bd0282cc7cedef4"
+  },
+  {
+   "v": 2,
+   "seq": 8,
+   "ts": "2027-01-06T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "day.settle",
+   "data": {
+    "i": 3002,
+    "bar": {
+     "o": 1708,
+     "h": 1715,
+     "l": 1701,
+     "c": 1712,
+     "f": 1.2
+    }
+   },
+   "prev": "4fe86c9542fdb5fae050f03110c14369a30440ff80830c7e2bd0282cc7cedef4",
+   "hash": "27c7819c9e8f606598d6cb886137dc5d45379ea633a00e40adb4dfb3a27f067a"
+  },
+  {
+   "v": 2,
+   "seq": 9,
+   "ts": "2027-01-06T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "fill",
+   "data": {
+    "orderId": "o3",
+    "side": "buy",
+    "qty": 0.25,
+    "price": 1702,
+    "fee": 1.25
+   },
+   "prev": "27c7819c9e8f606598d6cb886137dc5d45379ea633a00e40adb4dfb3a27f067a",
+   "hash": "367c6601bc1684868422b14ad0feec771486becfd23b0bb3385b1daac08cca28"
+  },
+  {
+   "v": 2,
+   "seq": 10,
+   "ts": "2027-01-07T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.restore",
+   "data": {
+    "id": "o2"
+   },
+   "prev": "367c6601bc1684868422b14ad0feec771486becfd23b0bb3385b1daac08cca28",
+   "hash": "4696d3df0e12452fb727b23f17cfb54cc205b5545d4716ca33b650bdabf0cd78"
+  },
+  {
+   "v": 2,
+   "seq": 11,
+   "ts": "2027-01-07T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.place",
+   "data": {
+    "id": "o4",
+    "side": "sell",
+    "type": "market",
+    "qty": 0.3,
+    "price": null,
+    "validity": {
+     "until": 3
+    }
+   },
+   "prev": "4696d3df0e12452fb727b23f17cfb54cc205b5545d4716ca33b650bdabf0cd78",
+   "hash": "d9aeb0ed76514cb39b85dfbe4978cf0185cfb00ebf59327e9bd76cdb42596721"
+  },
+  {
+   "v": 2,
+   "seq": 12,
+   "ts": "2027-01-07T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "day.settle",
+   "data": {
+    "i": 3003,
+    "bar": {
+     "o": 1720,
+     "h": 1725,
+     "l": 1700,
+     "c": 1705,
+     "f": 1.2
+    }
+   },
+   "prev": "d9aeb0ed76514cb39b85dfbe4978cf0185cfb00ebf59327e9bd76cdb42596721",
+   "hash": "d5ba14a2b008f013414e057d3e4b75d19ed3be9357921ea2fd9af86306e34268"
+  },
+  {
+   "v": 2,
+   "seq": 13,
+   "ts": "2027-01-07T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "fill",
+   "data": {
+    "orderId": "o4",
+    "side": "sell",
+    "qty": 0.3,
+    "price": 1720,
+    "fee": 1.5
+   },
+   "prev": "d5ba14a2b008f013414e057d3e4b75d19ed3be9357921ea2fd9af86306e34268",
+   "hash": "6b23b051f92d056dcc97737237fadbf1c3244e41dec4ff03fc012ba239dac591"
+  },
+  {
+   "v": 2,
+   "seq": 14,
+   "ts": "2027-01-08T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.autocancel",
+   "data": {
+    "id": "o2",
+    "reason": "Spielpause"
+   },
+   "prev": "6b23b051f92d056dcc97737237fadbf1c3244e41dec4ff03fc012ba239dac591",
+   "hash": "f5b87a0b914e22a0a13c04ac2ae5f4ebe3bd08f5287e43163d4ceba766144084"
+  },
+  {
+   "v": 2,
+   "seq": 15,
+   "ts": "2027-01-08T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "pause.skip",
+   "data": {
+    "from": 3004,
+    "to": 3009
+   },
+   "prev": "f5b87a0b914e22a0a13c04ac2ae5f4ebe3bd08f5287e43163d4ceba766144084",
+   "hash": "cd8142025e41ba35111167e7fa0d2ecb2dd2a2780a56678472910fd0be81cc59"
+  },
+  {
+   "v": 2,
+   "seq": 16,
+   "ts": "2027-01-08T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "day.settle",
+   "data": {
+    "i": 3010,
+    "bar": {
+     "o": 1690,
+     "h": 1695,
+     "l": 1660,
+     "c": 1670,
+     "f": 1.2
+    }
+   },
+   "prev": "cd8142025e41ba35111167e7fa0d2ecb2dd2a2780a56678472910fd0be81cc59",
+   "hash": "ce8e8b8056753490ee20b60c489ee94d572e4d4be6e3ecd09c179660b68716b5"
+  },
+  {
+   "v": 2,
+   "seq": 17,
+   "ts": "2027-01-09T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "order.place",
+   "data": {
+    "id": "o5",
+    "side": "sell",
+    "type": "market",
+    "qty": 1,
+    "price": null,
+    "validity": {
+     "until": 5
+    }
+   },
+   "prev": "ce8e8b8056753490ee20b60c489ee94d572e4d4be6e3ecd09c179660b68716b5",
+   "hash": "c3da38829ee2e211d40f3f9e35dbb7650c15bd0f376b138e8e1b6c93b93b62f6"
+  },
+  {
+   "v": 2,
+   "seq": 18,
+   "ts": "2027-01-09T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "fill",
+   "data": {
+    "orderId": "o5",
+    "side": "sell",
+    "qty": 1,
+    "price": 1668,
+    "fee": 5
+   },
+   "prev": "c3da38829ee2e211d40f3f9e35dbb7650c15bd0f376b138e8e1b6c93b93b62f6",
+   "hash": "246e0559cd3d0d5d6a4e7c3bcb60a23da874d60cd845c441f2830055c3c381fd"
+  },
+  {
+   "v": 2,
+   "seq": 19,
+   "ts": "2027-01-09T08:00:00.000Z",
+   "session": "v2demo",
+   "type": "day.settle",
+   "data": {
+    "i": 3011,
+    "bar": {
+     "o": 1668,
+     "h": 1672,
+     "l": 1650,
+     "c": 1655,
+     "f": 1.2
+    }
+   },
+   "prev": "246e0559cd3d0d5d6a4e7c3bcb60a23da874d60cd845c441f2830055c3c381fd",
+   "hash": "dd5c01e93bca225ffc435b341548d218ead915f47aa118ef6ade9d25137c7894"
+  },
+  {
+   "v": 2,
+   "seq": 20,
+   "ts": "2027-02-01T21:30:00.000Z",
+   "session": "v2demo",
+   "type": "checkpoint",
+   "data": {
+    "state": {
+     "started": true,
+     "cash": 49099.75,
+     "position": {
+      "qty": -0.55,
+      "avg": 1668
+     },
+     "orders": {},
+     "stash": {},
+     "mark": 1655,
+     "day": 3011,
+     "multiplier": 100,
+     "ruleset": 1,
+     "log": {
+      "autocancelled": [
+       "o2"
+      ]
+     }
+    }
+   },
+   "prev": "dd5c01e93bca225ffc435b341548d218ead915f47aa118ef6ade9d25137c7894",
+   "hash": "ec8eda0f03bf8d17360e58f6818aaf4774fb3eb259744c0b4a0221c6051c95ac"
+  },
+  {
+   "v": 2,
+   "seq": 21,
+   "ts": "2027-02-01T21:30:00.000Z",
+   "session": "v2demo",
+   "type": "day.settle",
+   "data": {
+    "i": 3012,
+    "bar": {
+     "o": 1655,
+     "h": 1660,
+     "l": 1645,
+     "c": 1650,
+     "f": 1.2
+    }
+   },
+   "prev": "ec8eda0f03bf8d17360e58f6818aaf4774fb3eb259744c0b4a0221c6051c95ac",
+   "hash": "4b9ee629d3a1f8acf7b24daae40d394ee0a954a20e02e971755b61bbafdfad66"
+  }
+ ]
+}

@@ -90,12 +90,44 @@
   canvas { height: clamp(420px, calc(100vh - 150px), 1100px); }
   header h1 { font-size: 22px; }
 }
+.uat-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.uat-top h1, .uat-top h2 { margin: 0; }
+.uat-note { margin: 0; font-size: 13px; color: var(--ink-2); }
+.uat-note.warn { color: var(--bear); }
+.uat-note.gm { background: color-mix(in srgb, var(--fresh) 18%, var(--surface)); border: 1px solid var(--fresh); border-radius: 6px; padding: 8px 12px; color: var(--ink); }
+.uat-note.gm.call { background: color-mix(in srgb, var(--bear) 14%, var(--surface)); border-color: var(--bear); }
+.uat-banners { display: grid; gap: 8px; }
+.uat-banners:empty { display: none; }
+.uat-controls { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
+.uat-controls .ratio input { width: 140px; }
+.uat-confirm { display: grid; gap: 8px; }
+canvas.uat-cv.marking { cursor: crosshair; }
+.uat-new { max-width: 420px; }
+.uat-new input, .uat-new select { font: 500 13px var(--sans); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); }
+.uat-new label { font: 500 11px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.chip.danger { color: var(--bear); border-color: color-mix(in srgb, var(--bear) 45%, var(--grid)); }
+.chip.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); justify-self: start; }
+.uat-kv { display: flex; flex-wrap: wrap; gap: 10px 36px; margin: 0; font-size: 14px; }
+.uat-kv dt { font: 500 11px/1.6 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.uat-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.uat-kv dd.locked { color: var(--bear); } .uat-kv dd.open { color: var(--bull); }
+.uat-cv { height: clamp(320px, 55vw, 560px); cursor: default; }
+.uat-compact { padding-block: 10px 40px; gap: 10px; }
+.uat-compact .uat-top h2 { font-size: 16px; }
+.uat-compact .uat-kv { gap: 4px 24px; font-size: 13px; }
+.uat-row { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; justify-content: space-between; }
+/* account screen: the chart takes the rest of the window, so market buttons and the whole chart fit without scrolling */
+.uat-compact .uat-cv { height: clamp(320px, calc(100vh - 250px), 1100px); }
+.uat-log { margin: 8px 0 0; padding-left: 20px; font: 12px/1.6 var(--mono); color: var(--ink-2); }
+#uat-root .wrap { max-width: 1280px; }
+#uat-root .panel { display: grid; gap: 8px; grid-area: auto; position: static; max-height: none; overflow: visible; }
+#uat-root h2 { margin: 0; }
 </style>
 
 <div class="wrap">
   <header>
     <div class="eyebrow" id="eyebrow">Tageskerzen · Fenster = ganze Historie</div>
-    <h1 id="title">Swaplines</h1>
+    <div class="uat-top"><h1 id="title">Swaplines</h1><button class="chip" id="to-uat" title="Papierhandel in Echtzeit">UAT →</button></div>
   </header>
 
   <div class="layout">
@@ -150,12 +182,21 @@
       <div class="chips">
         <button class="chip" id="s-u" data-s="u" aria-pressed="true"><i class="sw" style="color:var(--supply)"></i>Angebot</button>
         <button class="chip" id="s-l" data-s="l" aria-pressed="true"><i class="sw" style="color:var(--demand)"></i>Nachfrage</button>
+        <button class="chip" id="counter-grey" aria-pressed="true" title="Steigende Widerstände und fallende Unterstützungen grau und blass zeichnen; Signale geben nur fallende Widerstände und steigende Unterstützungen">Gegenlinien grau</button>
       </div>
     </div>
 
-    <div class="pgroup ratio" title="Wie weit ein Punkt neben der Linie liegen darf und trotzdem als Berührung zählt. Mehr Toleranz bringt mehr Linien, aber auch mehr Zufallstreffer.">
-      <span class="plabel">Toleranz <output id="tol-out" for="tol">5 Ticks</output></span>
-      <input type="range" id="tol" min="0" max="5" step="1" value="2" aria-label="Toleranz">
+    <div class="pgroup ratio" title="Wie weit ein Punkt neben der Linie liegen darf und trotzdem als Berührung zählt: drei Stufen je Markt (2,5 / 5 / 10 % der typischen Tagesspanne). Mehr Toleranz bringt mehr Linien, aber auch mehr Zufallstreffer.">
+      <span class="plabel">Toleranz <output id="tol-out" for="tol"></output></span>
+      <input type="range" id="tol" min="0" max="2" step="1" value="1" aria-label="Toleranz (eng / mittel / weit)">
+    </div>
+
+    <div class="pgroup" role="group" aria-label="Linien" title="Logarithmisch: gerade Linie auf logarithmischen Kursen, also ein fester Prozentsatz pro Tag (auf der Preisachse leicht gebogen); linear: gerade Linie auf den Kursen">
+      <span class="plabel">Linien</span>
+      <div class="chips">
+        <button class="chip" data-space="log" aria-pressed="true">logarithmisch</button>
+        <button class="chip" data-space="lin" aria-pressed="false">linear</button>
+      </div>
     </div>
 
     <div class="pgroup" role="group" aria-label="Deviation" title="Zeitlicher Spielraum für Berührungen: Richtung heute / Richtung Vergangenheit">
@@ -237,5 +278,14 @@
   </div>
 </div>
 
-<script type="module" src="app.mjs"></script>
+<div id="uat-root" hidden></div>
+<script type="module">
+  // "#uat" opens the paper-trading page instead of the chart (each loads only its own data)
+  document.getElementById("to-uat").addEventListener("click", () => { location.hash = "uat"; location.reload(); });
+  if (location.hash === "#uat") {
+    document.querySelector(".wrap").hidden = true;
+    document.getElementById("uat-root").hidden = false;
+    import("./uat.mjs");
+  } else import("./app.mjs");
+</script>
 

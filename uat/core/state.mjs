@@ -1,18 +1,28 @@
-// Account state from the event log: orders, stash, one net position per session, cash, mark, day.
+// Account state from the event log: one account (shared cash) with several markets (legs), one net position per
+// market, orders, stash, per-market day and mark, margin and margin call.
 import { upcastAll } from './migrate.mjs';
 import { append } from './log.mjs';
 
-export const emptyState = () => ({ started: false, cash: 0, position: { qty: 0, avg: 0 }, orders: {}, stash: {}, mark: null,
-  day: null, multiplier: 1, ruleset: null, log: { autocancelled: [] }, replayed: 0 });
+export const emptyState = () => ({ started: false, cash: 0, legs: {}, orders: {}, stash: {}, ruleset: null, params: null,
+  marginCall: null, log: { autocancelled: [] }, replayed: 0 });
 const EPS = 1e-9;
+
+const newLeg = l => ({ market: l.market, day: l.asOf.i, mark: null, factor: null, multiplier: l.multiplier, tick: l.tick,
+  marginPct: l.marginPct ?? null, position: { qty: 0, avg: 0 } });
+function legOf(s, market) {
+  const leg = s.legs[market];
+  if (!leg) throw new Error(`Markt ${market} gehört nicht zu dieser Sitzung`);
+  return leg;
+}
 
 export function apply(s, ev) {
   const d = ev.data;
   if (!s.started && ev.type !== 'session.start' && ev.type !== 'checkpoint') throw new Error(`${ev.type} vor session.start`);
   switch (ev.type) {
     case 'session.start':
-      return { ...emptyState(), started: true, cash: d.startCapital, day: d.asOf.i, multiplier: d.multiplier, ruleset: d.ruleset };
-    case 'order.place': s.orders[d.id] = { ...d }; break;
+      return { ...emptyState(), started: true, cash: d.startCapital, ruleset: d.ruleset, params: d.params ?? null,
+        legs: Object.fromEntries(d.legs.map(l => [l.market, newLeg(l)])) };
+    case 'order.place': legOf(s, d.market); s.orders[d.id] = { ...d }; break;
     case 'order.modify': {
       const { id, ...rest } = d;
       if (s.orders[id]) Object.assign(s.orders[id], rest); else if (s.stash[id]) Object.assign(s.stash[id], rest);
@@ -23,33 +33,50 @@ export function apply(s, ev) {
     case 'order.stash': if (s.orders[d.id]) { s.stash[d.id] = s.orders[d.id]; delete s.orders[d.id]; } break;
     case 'order.restore': if (s.stash[d.id]) { s.orders[d.id] = s.stash[d.id]; delete s.stash[d.id]; } break;
     case 'fill': {
-      const signed = d.side === 'buy' ? d.qty : -d.qty, p = s.position;
+      const leg = legOf(s, d.market), p = leg.position, signed = d.side === 'buy' ? d.qty : -d.qty;
       if (p.qty === 0 || Math.sign(p.qty) === Math.sign(signed)) {
         const q = p.qty + signed;
         p.avg = (p.avg * Math.abs(p.qty) + d.price * Math.abs(signed)) / Math.abs(q); p.qty = q;
       } else {
         const closing = Math.min(Math.abs(signed), Math.abs(p.qty));
-        s.cash += (d.price - p.avg) * closing * Math.sign(p.qty) * s.multiplier;
+        s.cash += (d.price - p.avg) * closing * Math.sign(p.qty) * leg.multiplier;
         const q = p.qty + signed;
         if (Math.abs(q) < EPS) { p.qty = 0; p.avg = 0; }
         else if (Math.sign(q) !== Math.sign(p.qty)) { p.qty = q; p.avg = d.price; }
         else p.qty = q;
       }
       s.cash -= d.fee;
-      const o = s.orders[d.orderId];
+      const o = d.orderId != null ? s.orders[d.orderId] : null;
       if (o) { o.qty -= d.qty; if (o.qty < EPS) delete s.orders[d.orderId]; }
       break;
     }
-    case 'day.settle': s.day = d.i; s.mark = d.bar.c; break;
-    case 'pause.skip': s.day = d.to; break;
+    case 'day.settle': { const leg = legOf(s, d.market); leg.day = d.i; leg.mark = d.bar.c; leg.factor = d.bar.f ?? null; break; }
+    case 'pause.skip': legOf(s, d.market).day = d.to; break;
     case 'ruleset.change': s.ruleset = d.to; break;
+    case 'margin.call': s.marginCall = { since: ev.ts, equity: d.equity, maintenance: d.maintenance }; break;
+    case 'margin.clear': s.marginCall = null; break;
     case 'checkpoint': return { ...structuredClone(d.state), started: true, log: { autocancelled: [...(d.state.log?.autocancelled ?? [])] }, replayed: 0 };
     default: throw new Error(`unbekannter Typ ${ev.type}`);
   }
   return s;
 }
 
-export const equity = s => s.cash + (s.mark == null ? 0 : (s.mark - s.position.avg) * s.position.qty * s.multiplier);
+// unrealized P&L of one leg at price px (default: its mark)
+const openPnl = (leg, px = leg.mark) => px == null ? 0 : (px - leg.position.avg) * leg.position.qty * leg.multiplier;
+export const equity = (s, prices = {}) => s.cash + Object.values(s.legs).reduce((sum, l) => sum + openPnl(l, prices[l.market] ?? l.mark), 0);
+
+// initial margin: |qty| × nominal price (adjusted price / adjustment factor) × multiplier × margin share; legs without
+// a margin share or a price count 0. Maintenance = initial × params.marginCall.maintenance (default 0.9).
+export function margin(s, prices = {}) {
+  let initial = 0;
+  for (const l of Object.values(s.legs)) {
+    const px = prices[l.market] ?? l.mark;
+    if (!l.position.qty || px == null || l.marginPct == null) continue;
+    initial += Math.abs(l.position.qty) * (px / (l.factor || 1)) * l.multiplier * l.marginPct / 100;
+  }
+  const share = s.params?.marginCall?.maintenance ?? 0.9;
+  return { initial, maintenance: initial * share };
+}
 
 // state from a chain: start at the last checkpoint (unless disabled), then replay the rest
 export async function replay(events, { useCheckpoints = true } = {}) {

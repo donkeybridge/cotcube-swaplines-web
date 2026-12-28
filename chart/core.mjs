@@ -49,17 +49,20 @@ export function contractInfo(meta) {
 // ---------------------------------------------------------------------------------------------------------
 // Phase 2: lines, as-of state, lines in view, signals, cache, settings
 
-// compact file rows [side+dir, first touch + deltas, slope in ticks/day, break - last touch] -> raw lines
-// { s, d, t, m, e, b, p }; anchor p = bar high (upper) / low (lower) at the last touch e
-export function decodeRows(rows, { bars, tick }) {
+// compact file rows [side+dir, first touch + deltas, slope, break - last touch] -> raw lines { s, d, t, m, e, b, p, log }.
+// lin: slope in ticks/day, anchor p = bar high (upper) / low (lower) at the last touch e.
+// log: slope in ln units × 1e6 per day, anchor p = ln of that high / low; the line's price is e^(p - m·(e - j)).
+const SLOPE_UNIT = { lin: tick => tick, log: () => 1e-6 };
+export function decodeRows(rows, { bars, tick, space = 'lin' }) {
+  const log = space === 'log', unit = SLOPE_UNIT[log ? 'log' : 'lin'](tick);
   return rows.map(([sd, td, m, bd]) => {
     const t = []; td.forEach((d, k) => t.push(k ? t[k - 1] + d : d));
-    const e = t[t.length - 1];
-    return { s: sd[0], d: sd[1], t, m: m * tick, e, b: bd == null ? null : e + bd, p: sd[0] === 'l' ? bars[e].l : bars[e].h };
+    const e = t[t.length - 1], px = sd[0] === 'l' ? bars[e].l : bars[e].h;
+    return { s: sd[0], d: sd[1], t, m: m * unit, e, b: bd == null ? null : e + bd, p: log ? Math.log(px) : px, log };
   });
 }
 
-export const priceAt = (l, j) => l.p - l.m * (l.e - j);
+export const priceAt = (l, j) => l.log ? Math.exp(l.p - l.m * (l.e - j)) : l.p - l.m * (l.e - j);
 const separate = (t, upto = t.length) => { let n = 0, last = -9; for (let k = 0; k < upto; k++) { if (t[k] - last > 1) n++; last = t[k]; } return n; };
 const lengthClass = len => len > 1250 ? '5' : len > 250 ? '1' : len > 63 ? 'q' : 's';
 function minRatio(t, upto = t.length) {
@@ -125,7 +128,7 @@ export function linesInView(raw, { asOf = null, N, sel, view, y0 = -Infinity, y1
 // signal days: first day the price comes near a strong line (falling resistance / rising support, > 63 days,
 // >= 3 separate points, min_ratio), near = within `near` × average daily range of the last 20 bars, without
 // breaking it; days inside [from, to] (default 2010–2020). Map(day -> [{ key, up, kind, cls, ticks }])
-export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from = '2010-01-01', to = '2020-12-31' }) {
+export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from = '2010-01-01', to = '2020-12-31', space = 'lin' }) {
   const N = bars.length;
   let a = bars.findIndex(b => b.d >= from), z = bars.findLastIndex(b => b.d <= to);
   if (a < 0 || z < a) { a = 0; z = N - 1; }
@@ -136,8 +139,8 @@ export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from
   for (const [sd, td, mt, bd] of set.l) {
     if (sd !== 'uf' && sd !== 'lr') continue;
     const tt = []; td.forEach((d, k) => tt.push(k ? tt[k - 1] + d : d));
-    const e = tt[tt.length - 1], b = bd == null ? null : e + bd, m = mt * tick, up = sd === 'uf';
-    const p = up ? bars[e].h : bars[e].l, line = j => p - m * (e - j);
+    const log = space === 'log', e = tt[tt.length - 1], b = bd == null ? null : e + bd, m = mt * (log ? 1e-6 : tick), up = sd === 'uf';
+    const px = up ? bars[e].h : bars[e].l, p = log ? Math.log(px) : px, line = j => log ? Math.exp(p - m * (e - j)) : p - m * (e - j);
     const key = `${sd[0]}${sd[1]}${tt[0]}${m}`;
     let n = 0, last = -9, k = 0, isNearBefore = false, okK = -1, ok = false;
     for (let d = tt[0]; d <= Math.min(b ?? N - 1, z); d++) {
