@@ -39,6 +39,7 @@ let fresh = new Set();
 const lineKeyOf = l => `${l.s}${l.d}${l.t[0]}${l.m}`;
 const sel = { l: new Set(settings.lengths), s: new Set(settings.sides), ratio: settings.ratio };
 let view = { a: 0, b: 0 };
+let yOff = 0; // vertical shift of the price window, in visible price ranges (dragging up shows higher prices)
 
 const num = (v, d = DEC) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmt = d => { const [y, m, t] = d.split('-'); return `${t}.${m}.${y}`; };
@@ -90,7 +91,7 @@ function scales() {
   for (let i = Math.max(0, Math.floor(view.a)); i <= Math.min(lastBar(), Math.ceil(view.b)); i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
   if (!isFinite(lo)) { lo = bars[lastBar()].l; hi = bars[lastBar()].h; }
   const pad = (hi - lo) * 0.06 || 1;
-  const y0 = lo - pad, y1 = hi + pad, span = view.b - view.a + 1;
+  const sh = (hi - lo + 2 * pad) * yOff, y0 = lo - pad + sh, y1 = hi + pad + sh, span = view.b - view.a + 1;
   return {
     x: i => M.l + (i - view.a + 0.5) * (W - M.l - M.r) / span,
     y: p => M.t + (y1 - p) / (y1 - y0) * (H - M.t - M.b),
@@ -347,7 +348,7 @@ cv.addEventListener('wheel', ev => {
 // two fingers pinch-zoom around their midpoint
 const pointers = new Map();
 let pinch = null;
-const startDrag = p => { drag = { x: p.x, x0: p.x, y0: p.y, a: view.a, b: view.b }; cv.classList.add('drag'); };
+const startDrag = p => { drag = { x: p.x, y: p.y, x0: p.x, y0: p.y, a: view.a, b: view.b, yOff }; cv.classList.add('drag'); };
 cv.addEventListener('pointerdown', ev => {
   pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, touch: ev.pointerType === 'touch' });
   cv.setPointerCapture(ev.pointerId);
@@ -369,7 +370,7 @@ function endPointer(ev) {
 }
 cv.addEventListener('pointerup', endPointer);
 cv.addEventListener('pointercancel', endPointer);
-cv.addEventListener('dblclick', () => zoomTo(0, N - 1));
+cv.addEventListener('dblclick', () => { yOff = 0; zoomTo(0, N - 1); });
 cv.addEventListener('pointermove', ev => {
   if (!N) return;
   const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
@@ -379,7 +380,11 @@ cv.addEventListener('pointermove', ev => {
     zoomAround(pinch.c, pinch.span * pinch.d / (Math.hypot(p.x - q.x, p.y - q.y) || 1));
     return;
   }
-  if (drag) { const per = (drag.b - drag.a + 1) / (W - M.l - M.r), d = (ev.clientX - drag.x) * per; zoomTo(drag.a - d, drag.b - d); return; }
+  if (drag) {
+    const per = (drag.b - drag.a + 1) / (W - M.l - M.r), d = (ev.clientX - drag.x) * per;
+    yOff = drag.yOff + (ev.clientY - drag.y) / (H - M.t - M.b);
+    zoomTo(drag.a - d, drag.b - d); return;
+  }
   const S = scales(), i = Math.max(0, Math.min(N - 1, Math.round(S.inv(px))));
   mouse = { i }; hover = nearestLine(px, py); draw();
   const b = bars[i];
@@ -452,6 +457,7 @@ function hideFuture() { showFuture = false; $('asof-future').setAttribute('aria-
 function setAsOf(i, around = settings.randomView) {
   clearFresh();
   asOf = i;
+  yOff = 0;
   if (i !== null) zoomTo(i - around[0], i + around[1]); else zoomTo(0, N - 1);
   loadLines();
 }
@@ -499,7 +505,7 @@ $('pin-clear').addEventListener('click', () => { pinned.clear(); $('pin-clear').
 
 // ---- filters ---------------------------------------------------------------------------------------------
 document.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => {
-  const z = b.dataset.z; z === 'all' ? zoomTo(0, N - 1) : zoomTo(N - 1 - +z, N - 1);
+  const z = b.dataset.z; yOff = 0; z === 'all' ? zoomTo(0, N - 1) : zoomTo(N - 1 - +z, N - 1);
 }));
 const syncChips = () => {
   document.querySelectorAll('[data-l]').forEach(b => b.setAttribute('aria-pressed', sel.l.has(b.dataset.l)));
