@@ -6,17 +6,18 @@ import {
 } from './core.mjs';
 import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { eventLayer, drawEvents, eventHtml, evChips, whenText, cleanLevel, esc } from './events.mjs';
+import { openPlay, cleanPlay, MODES, PLAY_DEFAULT } from './play.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true, events: 3,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true, events: 3, play: PLAY_DEFAULT,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
 try { settings.brk = ruleSpec('break', settings.brk); } catch { settings.brk = BREAK_DEFAULT; } // e.g. a rule that no longer exists
-settings.figs = cleanFigs(settings.figs); settings.events = cleanLevel(settings.events);
+settings.figs = cleanFigs(settings.figs); settings.events = cleanLevel(settings.events); settings.play = cleanPlay(settings.play);
 const persist = () => saveSettings(storage, settings);
 
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
@@ -760,6 +761,32 @@ function eventButtons() {
   }));
 }
 eventButtons();
+// playing trades through from the day shown (play.mjs), in windows on top of the chart
+let playing = false;
+async function play(long) {
+  const out = $('play-note');
+  if (asOf === null) { out.textContent = 'Erst einen Stichtag wählen.'; return; }
+  if (playing) return;
+  playing = true; out.textContent = '';
+  const space = curSpace, level = curLevel, mark = pinnedLines().map(l => snapshot(l, asOf, MIN_LEN)).filter(Boolean);
+  try {
+    await openPlay({ sym: curSym, date: bars[asOf].d, long, prefs: settings.play, save: persist, favorites: settings.favorites, ratio: sel.ratio,
+      first: mark.length === 1 ? mark[0] : null,
+      source: async sym => {
+        const mk = await marketCache.get(sym), tol = mk.tol?.[space]?.[level], b = mk.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c }));
+        const e = tol == null ? null : await setCache.get(setKey(sym, space, tol)).catch(() => null);
+        return { name: `${mk.name} (${sym})`, dec: mk.dec, market: { sym, tick: mk.tick, multiplier: mk.multiplier }, bars: b, rolls: mk.rolls, raw: e?.set ? decodeRows(e.set.l, { bars: b, tick: mk.tick, space }) : null };
+      } });
+  } catch (e) { out.textContent = `Geht nicht: ${e.message}`; }
+  playing = false;
+}
+function playButtons() {
+  const btn = (text, attrs, fn) => { const b = document.createElement('button'); Object.assign(b, { className: 'chip', textContent: text, ...attrs }); b.addEventListener('click', fn); return b; };
+  const name = MODES.find(([m]) => m === settings.play.mode)[1];
+  $('play-modes').replaceChildren(...MODES.map(([m, t]) => { const b = btn(t, {}, () => { settings.play.mode = m; persist(); playButtons(); }); b.setAttribute('aria-pressed', m === settings.play.mode); return b; }));
+  $('play-go').replaceChildren(btn(`▲ ${name} long`, { id: 'play-long' }, () => play(true)), btn(`▼ ${name} short`, { id: 'play-short' }, () => play(false)));
+}
+playButtons();
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
@@ -768,7 +795,7 @@ $('set-save').addEventListener('click', () => {
 });
 $('set-reset').addEventListener('click', () => {
   const fav = settings.favorites;
-  Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav });
+  Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav, play: settings.play });
   persist(); SET_FIELDS.forEach(([id, , get]) => $(id).value = get()); $('set-prefetch').checked = settings.prefetch;
   makeCaches(); breakFields(); figButtons(); eventButtons(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
 });
