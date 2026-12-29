@@ -45,6 +45,13 @@ export function validate(order, state) {
   if (['limit', 'stop', 'stopLimit'].includes(o.type) && !(o.price > 0)) throw new Error('Preis fehlt');
   if (o.type === 'stopLimit' && !(o.limit > 0)) throw new Error('Limit fehlt');
   if (o.type === 'line' && !(o.line && Number.isFinite(o.line.p) && Number.isFinite(o.line.m) && Number.isInteger(o.line.e))) throw new Error('Linie fehlt');
+  // entry orders need a protective stop on the losing side (phase 7); rule can be switched off per session
+  if (o.role === 'entry' && state.params?.requireStop !== false) {
+    if (!(o.protect > 0)) throw new Error('Einstieg nur mit Schutz-Stop');
+    const ref = o.type === 'stopLimit' ? o.limit : o.price;
+    if (ref > 0 && o.side === 'buy' && !(o.protect < ref)) throw new Error('Schutz-Stop muss beim Kauf unter dem Einstieg liegen');
+    if (ref > 0 && o.side === 'sell' && !(o.protect > ref)) throw new Error('Schutz-Stop muss beim Verkauf über dem Einstieg liegen');
+  }
   const v = o.validity ?? DEFAULT_VALIDITY;
   if (v.days != null && !(Number.isInteger(v.days) && v.days >= 1)) throw new Error('Gültigkeit: mindestens ein Handelstag');
 }
@@ -100,8 +107,23 @@ export function processBar(state, market, bar, { fee = 0 } = {}) {
     if (done.has(o.id)) continue;
     if (o.oco && r.price != null && best.get(o.oco) !== x) continue;
     if (r.trigger) { out.push({ type: 'order.modify', data: { id: o.id, triggered: true, auto: true } }); continue; }
-    out.push({ type: 'fill', data: { market, orderId: o.id, side: o.side, qty: o.qty, price: r.price, fee: fee * o.qty } });
+    const fd = { market, orderId: o.id, side: o.side, qty: o.qty, price: r.price, fee: fee * o.qty };
+    if (bar.f != null) fd.f = bar.f;
+    out.push({ type: 'fill', data: fd });
     done.add(o.id);
+    // entry with a protective stop: the stop goes in as an exit until the contract ends; if this same candle also
+    // reaches it, it counts as hit (daily bars do not tell the order of high and low: the careful assumption)
+    if (o.protect != null) {
+      const side = o.side === 'buy' ? 'sell' : 'buy', id = `${o.id}-s`;
+      out.push({ type: 'order.place', data: { id, market, side, type: 'stop', price: o.protect, qty: o.qty, role: 'exit',
+        parent: o.id, auto: true, validity: { days: null }, placedDay: state.legs[market]?.day ?? null, expires: null } });
+      const hit = side === 'sell' ? bar.l <= o.protect + EPS : bar.h >= o.protect - EPS;
+      if (hit) {
+        const px = side === 'sell' ? Math.min(o.protect, r.price) : Math.max(o.protect, r.price), sd = { market, orderId: id, side, qty: o.qty, price: px, fee: fee * o.qty, reason: 'gleiche Kerze' };
+        if (bar.f != null) sd.f = bar.f;
+        out.push({ type: 'fill', data: sd });
+      }
+    }
     if (o.oco) for (const p of mine) if (p.oco === o.oco && p.id !== o.id && !done.has(p.id)) {
       out.push({ type: 'order.cancel', data: { id: p.id, reason: 'OCO' } }); done.add(p.id);
     }

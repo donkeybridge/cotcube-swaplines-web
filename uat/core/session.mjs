@@ -99,7 +99,7 @@ export async function sync(events, { markets, now }) {
   const settled = m => ev.filter(e => e.type === 'day.settle' && (e.data.market ?? legs[0].market) === m).length;
   const done = Math.max(0, ...legs.map(l => settled(l.market)));
   for (let k = done; k < times.length; k++) {
-    const ts = times[k].toISOString(), pending = s.marginCall, opens = {};
+    const ts = times[k].toISOString(), pending = s.marginCall, opens = {}, factors = {};
     for (const l of legs) {
       const bars = markets[l.market].bars, leg = s.legs[l.market], { i, skipped } = advanceHistoric(bars, leg.day, 1);
       if (i === leg.day) continue; // end of data for this market
@@ -107,11 +107,11 @@ export async function sync(events, { markets, now }) {
         for (const o of Object.values(s.orders)) if (o.market === l.market && o.role === 'entry') await add(ts, 'order.autocancel', { id: o.id, reason: 'Spielpause' });
         await add(ts, 'pause.skip', { market: l.market, from: skipped[0], to: skipped.at(-1) });
       }
-      const b = bars[i];
-      opens[l.market] = b.o;
+      const b = { ...bars[i], f: factorOn(markets[l.market].rolls, bars[i].d) };
+      opens[l.market] = b.o; factors[l.market] = b.f;
       // standing orders of this market against the new bar, then the candle, then expiry and line orders
       for (const x of processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
-      await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: factorOn(markets[l.market].rolls, b.d) } });
+      await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: b.f } });
       for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
       // last candle of the contract: whatever still stands ends with it (orders are rolled consciously)
       const n = advanceHistoric(bars, i, 1).i;
@@ -122,7 +122,7 @@ export async function sync(events, { markets, now }) {
       if (mode === 'immediate' || (mode === 'deadline' && short)) {
         for (const leg of Object.values(s.legs)) {
           const q = leg.position.qty;
-          if (q && opens[leg.market] != null) await add(ts, 'fill', { market: leg.market, orderId: null, side: q > 0 ? 'sell' : 'buy', qty: Math.abs(q), price: opens[leg.market], fee: 0, reason: 'margin' });
+          if (q && opens[leg.market] != null) await add(ts, 'fill', { market: leg.market, orderId: null, side: q > 0 ? 'sell' : 'buy', qty: Math.abs(q), price: opens[leg.market], f: factors[leg.market], fee: 0, reason: 'margin' });
         }
         await add(ts, 'margin.clear', { reason: 'glattgestellt' });
       } else if (mode === 'deadline') await add(ts, 'margin.clear', { reason: 'Frist eingehalten' });

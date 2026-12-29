@@ -7,6 +7,11 @@ export const emptyState = () => ({ started: false, cash: 0, legs: {}, orders: {}
   marginCall: null, log: { autocancelled: [] }, replayed: 0 });
 const EPS = 1e-9;
 
+// P&L in nominal $ from ruleset 2 on (phase 7): adjusted price difference / adjustment factor of the fill (or of the
+// last candle). Ruleset 1 counted adjusted points × multiplier; old logs keep that, their checkpoints hold it.
+export const nominal = s => (s.ruleset ?? 1) >= 2;
+const fillFactor = (s, leg, d) => nominal(s) ? d.f ?? leg.factor ?? 1 : 1;
+
 const newLeg = l => ({ market: l.market, day: l.asOf.i, mark: null, factor: null, multiplier: l.multiplier, tick: l.tick,
   marginPct: l.marginPct ?? null, position: { qty: 0, avg: 0 } });
 function legOf(s, market) {
@@ -39,7 +44,7 @@ export function apply(s, ev) {
         p.avg = (p.avg * Math.abs(p.qty) + d.price * Math.abs(signed)) / Math.abs(q); p.qty = q;
       } else {
         const closing = Math.min(Math.abs(signed), Math.abs(p.qty));
-        s.cash += (d.price - p.avg) * closing * Math.sign(p.qty) * leg.multiplier;
+        s.cash += (d.price - p.avg) / fillFactor(s, leg, d) * closing * Math.sign(p.qty) * leg.multiplier;
         const q = p.qty + signed;
         if (Math.abs(q) < EPS) { p.qty = 0; p.avg = 0; }
         else if (Math.sign(q) !== Math.sign(p.qty)) { p.qty = q; p.avg = d.price; }
@@ -61,9 +66,9 @@ export function apply(s, ev) {
   return s;
 }
 
-// unrealized P&L of one leg at price px (default: its mark)
-const openPnl = (leg, px = leg.mark) => px == null ? 0 : (px - leg.position.avg) * leg.position.qty * leg.multiplier;
-export const equity = (s, prices = {}) => s.cash + Object.values(s.legs).reduce((sum, l) => sum + openPnl(l, prices[l.market] ?? l.mark), 0);
+// unrealized P&L of one leg at price px (default: its mark); from ruleset 2 in nominal $ (difference / factor)
+const openPnl = (s, leg, px = leg.mark) => px == null ? 0 : (px - leg.position.avg) / (nominal(s) ? leg.factor || 1 : 1) * leg.position.qty * leg.multiplier;
+export const equity = (s, prices = {}) => s.cash + Object.values(s.legs).reduce((sum, l) => sum + openPnl(s, l, prices[l.market] ?? l.mark), 0);
 
 // initial margin: |qty| × nominal price (adjusted price / adjustment factor) × multiplier × margin share; legs without
 // a margin share or a price count 0. Maintenance = initial × params.marginCall.maintenance (default 0.9).
