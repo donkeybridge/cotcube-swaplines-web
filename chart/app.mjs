@@ -5,7 +5,7 @@ import {
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
 import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
-import { eventLayer, drawEvents, eventHtml, evChips, whenText, cleanLevel, esc } from './events.mjs';
+import { eventLayer, drawEvents, drawStorm, stormDays, STORM, eventHtml, evChips, whenText, cleanLevel, esc } from './events.mjs';
 import { openPlay, cleanPlay, MODES, PLAY_DEFAULT } from './play.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
@@ -301,6 +301,7 @@ function draw() {
     figures.setLines(curRaw, figOpt());
     drawUpgraded(ctx, figures.upgraded(lb, figOpt()), { a: view.a, b: view.b, i: lb, X: S.x, Y: S.y, col: css, font: css('--mono'), num });
   }
+  if (events && level.unit === 'day') drawStorm(ctx, events, bars, { a: Math.ceil(view.a), b: Math.min(lb, Math.floor(view.b)), X: S.x, Y: S.y, min: settings.events, col: css, font: css('--mono') });
   if (events && level.unit === 'day') drawEvents(ctx, events, { a: view.a, b: view.b, last: lb, X: S.x, xw: pxPerBar, bottom: H - M.b, min: settings.events, col: css, font: css('--mono'), focus: mouse?.i ?? null });
   if (mouse) {
     ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
@@ -621,6 +622,19 @@ async function randomFigLine() {
   setAsOf(day, [Math.max(settings.signalView[0], Math.round(size * 1.5)), settings.signalView[1]]);
 }
 $('asof-figline').addEventListener('click', randomFigLine);
+// one of the hurricane signals of all three markets, all years (there are too few for 2015-2025 alone)
+async function randomStorm() {
+  const have = Object.keys(STORM).filter(s => marketList.some(m => m.sym === s)), all = [];
+  for (const sym of have) { const b = (await marketCache.get(sym)).bars.map(x => ({ d: x[0] })); for (const [i, x] of stormDays(evAll, sym, b)) if (i > 60) all.push({ sym, i, d: b[i].d, x }); }
+  if (!all.length) { asofOut.textContent = 'Keine Hurrikan-Signale vorhanden.'; return; }
+  const p = all[Math.floor(Math.random() * all.length)];
+  if (!settings.events) { settings.events = 3; persist(); eventButtons(); }
+  hideFuture();
+  if (p.sym !== curSym) await loadMarket(p.sym, p.d);
+  signalInfo = { day: p.i, text: `Hurrikan ${p.x.dir === 'long' ? '▲ long' : '▼ short'}, ${p.x.text}` };
+  setAsOf(p.i, settings.signalView);
+}
+$('asof-storm').addEventListener('click', randomStorm);
 $('asof-prev').addEventListener('click', () => stepAsOf(-1));
 $('asof-next').addEventListener('click', () => stepAsOf(1));
 $('asof-rand').addEventListener('click', () => {

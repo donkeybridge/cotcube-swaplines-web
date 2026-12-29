@@ -29,7 +29,12 @@ addRule('entry', 'ausbruch', { label: 'Bruch des letzten Hochs/Tiefs', params: {
   fn: (c, p) => ({ type: 'stop', price: extreme(c, p.n, !c.long) + dir(c) * p.ticks * c.tick }) });
 addRule('entry', 'ruecksetzer', { label: 'Rücksetzer (Limit)', days: 20, params: { x: x(1) }, fn: (c, p) => ({ type: 'limit', price: c.bar(0).c - dir(c) * p.x * c.atr }) });
 addRule('entry', 'anlinie', { label: 'Rücksetzer an die Swapline', follow: true, days: 20, params: { ticks: ticks(1) },
-  fn: (c, p) => c.behind ? { type: 'limit', price: linePrice(c.behind, c.day + 1) + dir(c) * p.ticks * c.tick } : `keine ${c.long ? 'steigende Linie unter' : 'fallende Linie über'} dem Kurs` });
+  fn: (c, p) => c.behind ? { type: 'limit', src: c.behind, price: linePrice(c.behind, c.day + 1) + dir(c) * p.ticks * c.tick } : `keine ${c.long ? 'steigende Linie unter' : 'fallende Linie über'} dem Kurs` });
+
+// cheap entry in front of the line that should break: keeps to the line of the first evening, never worse than the last close
+addRule('entry', 'vorlinie', { label: 'Limit vor der Linie', follow: true, days: 20, params: { x: { label: 'Abstand mal ATR', value: 0.5, min: 0, step: 0.05 } },
+  fn: (c, p) => { const l = c.held ?? c.ahead; if (!l) return `keine ${c.long ? 'fallende Linie über' : 'steigende Linie unter'} dem Kurs`;
+    const px = linePrice(l, c.day + 1) - dir(c) * p.x * c.atr; return { type: 'limit', src: l, price: c.long ? Math.min(px, c.bar(0).c) : Math.max(px, c.bar(0).c) }; } });
 
 addRule('pstop', 'stab', { label: 'Stab für Stab nachziehen', trail: true, params: { ticks: ticks(1) },
   fn: (c, p) => stopFrom({ ...STOP_DEFAULT, ticks: p.ticks }, c.bars, c.day, c.long ? 'long' : 'short', c.tick) });
@@ -46,7 +51,7 @@ export const STRATS = [
   { name: 'Linienbruch, Stab für Stab', entry: { id: 'linie' }, stop: { id: 'stab' }, target: 0 },
   { name: 'Linienbruch, 3 ATR nachgezogen', entry: { id: 'linie' }, stop: { id: 'zug' }, target: 0 },
   { name: 'Ausbruch, 1-2-3, 2 R', entry: { id: 'ausbruch' }, stop: { id: '123' }, target: 2 },
-  { name: 'Rücksetzer, 2 ATR, 2 R', entry: { id: 'ruecksetzer' }, stop: { id: 'atr' }, target: 2 },
+  { name: 'Limit vor der Linie, 2 ATR, 2 R', entry: { id: 'vorlinie' }, stop: { id: 'atr' }, target: 2 },
   { name: 'Rücksetzer an die Linie, Stop an der Linie, 3 R', entry: { id: 'anlinie' }, stop: { id: 'linie', x: 0.5 }, target: 3 },
   // the entry does nothing here: what the others earn beyond this one comes from their entry
   { name: 'Markt, 3 ATR nachgezogen (Van Tharp)', entry: { id: 'markt' }, stop: { id: 'zug' }, target: 0 },
@@ -79,7 +84,7 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
   let best = null;
   const ctx = (entry = null) => {
     const d = today(), l = linesAt(d), pick = first && d === day ? first : null;
-    return { bars, day: d, bar: k => k >= 0 ? bars[d - k] : undefined, long, tick, atr: atr(bars, d), entry, best, points: level => oneTwoThreeAt(prep(bars), d, long, level),
+    return { bars, day: d, bar: k => k >= 0 ? bars[d - k] : undefined, long, tick, atr: atr(bars, d), entry, best, held: run.line, points: level => oneTwoThreeAt(prep(bars), d, long, level),
       ahead: pick && (pick.s === 'u') === long ? pick : long ? l.up : l.down, behind: pick && (pick.s === 'u') !== long ? pick : long ? l.down : l.up };
   };
   const slim = l => ({ p: l.p, m: l.m, e: l.e, log: !!l.log });
@@ -93,8 +98,8 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
     const c = ctx(), o = ruleOf('entry', st.entry.id).fn(c, st.entry);
     if (typeof o === 'string') return fail(o);
     if (o.line) { run.line = o.line; o.line = slim(o.line); }
-    if (st.entry.id === 'anlinie') run.line = c.behind;
-    const order = { ...o, id: 'e', market: sym, side: long ? 'buy' : 'sell', role: 'entry', qty: 1, validity: { days: st.days }, placedDay: day, expires: day + st.days };
+    if (o.src) run.line = o.src;
+    const { src, ...fields } = o, order = { ...fields, id: 'e', market: sym, side: long ? 'buy' : 'sell', role: 'entry', qty: 1, validity: { days: st.days }, placedDay: day, expires: day + st.days };
     if (order.type === 'line') order.price = linePriceFor(order, day, tick);
     const ref = order.price ?? bars[day].c, px = ruleOf('pstop', st.stop.id).fn({ ...c, entry: ref }, st.stop);
     if (px == null) return fail(ruleOf('pstop', st.stop.id).none ?? `keine ${long ? 'steigende Linie unter' : 'fallende Linie über'} dem Kurs für den Stop`);
@@ -130,7 +135,7 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
       if (follow || o.type === 'line') {
         const c = ctx(), q = follow ? ruleOf('entry', st.entry.id).fn(c, st.entry) : { price: o.price };
         const px = q.price ? ruleOf('pstop', st.stop.id).fn({ ...c, entry: q.price }, st.stop) : null;
-        if (px != null && (q.price - px) * sg >= tick * 0.999) { if (follow) run.line = c.behind; await add('order.modify', { id: 'e', price: q.price, protect: px, auto: true }); }
+        if (px != null && (q.price - px) * sg >= tick * 0.999) { if (follow) run.line = q.src; await add('order.modify', { id: 'e', price: q.price, protect: px, auto: true }); }
       }
       return true;
     }

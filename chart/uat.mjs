@@ -10,7 +10,7 @@ import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, up
 import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
-import { eventLayer, drawEvents, eventLines, eventTitle, eventValues, evChips, whenText, cleanLevel } from './events.mjs';
+import { eventLayer, drawEvents, drawStorm, eventLines, eventTitle, eventValues, evChips, whenText, cleanLevel } from './events.mjs';
 import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
 import { placeOrder, cancelOrder, modifyOrder, planRoll, setAutoExit, lastCandles, EXIT_DAYS } from './uat/core/orders.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT, BREAK_OLD, STOP_DEFAULT } from './uat/core/rules.mjs';
@@ -766,6 +766,7 @@ for (const o of orders) for (const [px, tag] of [[o.price, o.type === 'limit' ? 
   }
   if (figs?.f.up) drawUpgraded(g, figs.layer.upgraded(day, figs.opt), { a, b: last, i: day, X, Y, col, font: '"IBM Plex Mono", monospace', num: p => num(p, p < 10 ? 4 : 2) });
   if (figs) drawFigures(g, figs.layer, vb, { ...figs, a, b: end, X, Y, xw, col, font: '"IBM Plex Mono", monospace' });
+  if (evt) drawStorm(g, evt.layer, vb, { a, b: end, X, Y, min: evt.min, col, font: '"IBM Plex Mono", monospace' });
   if (evt) drawEvents(g, evt.layer, { a, b: last, last: day, X, xw, bottom: H - pad.b, min: evt.min, col, font: '"IBM Plex Mono", monospace', focus: evt.focus });
   g.restore();
   const dec = Math.max(0, Math.min(6, Math.ceil(-Math.log10((hi - lo) / 400))));

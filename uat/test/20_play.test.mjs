@@ -69,6 +69,14 @@ describe('Durchspielen', () => {
     near(r.order().price - r.order().protect, 0.1 + 2); await go(r, 4); near(r.order().price, 990.1); near(r.order().protect, 988);
     await go(r); near(r.entry.price - r.entry.stop, 2.1); near(r.stops[0][1], r.entry.stop); assert.ok(r.r() < 0 && r.r() > -4);
   });
+  it('Limit vor der Linie: hält sich an die erste Linie, nie schlechter als der Schluss, short gespiegelt', async () => {
+    const up1 = { s: 'u', d: 'f', p: 1003, m: -0.5, e: 59, log: false }, other = { ...up1, p: 1100 }, d = { ...data([1001, 1001, 1001, 996, 990]), linesAt: k => ({ up: k === 59 ? up1 : other }) };
+    const r = createPlay({ ...d, side: 'long', strat: strat({ entry: { id: 'vorlinie', x: 1 }, stop: { id: 'atr', x: 2 } }) }); await r.begin();
+    near(r.order().price, 1003 - 0.5 - 4); await r.step(); near(r.order().price, 1003 - 1 - r.atr()); assert.ok(r.order().price - r.order().protect > 7);
+    const near0 = createPlay({ ...d, side: 'long', strat: strat({ entry: { id: 'vorlinie', x: 0 } }) }); await near0.begin(); near(near0.order().price, 1000);
+    const s = createPlay({ ...d, linesAt: () => ({ down: { s: 'l', d: 'r', p: 997, m: 0.5, e: 59, log: false } }), side: 'short', strat: strat({ entry: { id: 'vorlinie', x: 1 } }) }); await s.begin(); near(s.order().price, 997.5 + 4);
+    assert.match((await play(data(up), { entry: { id: 'vorlinie' } })).note, /keine fallende Linie/);
+  });
   it('Kontraktende: gesperrt in den letzten 3 Kerzen; gerollt wird mit Stop und Ziel, auf Wunsch nicht', async () => {
     assert.match((await play(data(up, { rollAt: 3 }), {})).note, /Kontrakt/);
     const r = await go(await play(data(up, { rollAt: 6 }), { target: 8 })); assert.equal(r.exit.why, 'Ziel'); near(r.exit.price, 1041); assert.ok(r.events.some(e => e.type === 'position.roll'));
@@ -90,6 +98,6 @@ describe('Durchspielen', () => {
     assert.equal(cleanStrat({ entry: { id: 'ruecksetzer' } }).days, 20); assert.equal(cleanStrat({ entry: { id: 'ruecksetzer' }, days: 7 }).days, 7); assert.equal(STRATS.length, 6);
     const s = cleanStrat({ entry: { id: 'gibtsnicht' }, stop: { id: 'atr', x: -5 }, target: 'x', days: 0 });
     assert.equal(s.entry.id, 'linie'); assert.equal(s.stop.x, 0.1); assert.equal(s.target, 0); assert.equal(s.days, 10); assert.equal(cleanStrat(null).stop.id, 'stab');
-    assert.equal(rulesFor('entry').length, 5); assert.equal(rulesFor('stop').length, 1);
+    assert.equal(rulesFor('entry').length, 6); assert.equal(rulesFor('stop').length, 1);
   });
 });

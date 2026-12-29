@@ -1,7 +1,7 @@
 // 14. Scheduled releases (phase 8): attached to candles, never ahead of their day, announced in trading days.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventLayer, eventLines, eventHtml, whenText, cleanLevel } from '../events.mjs';
+import { eventLayer, stormDays, eventLines, eventHtml, whenText, cleanLevel } from '../events.mjs';
 
 const bars = ['2020-04-06', '2020-04-07', '2020-04-08', '2020-04-09', '2020-04-13', '2020-04-14', '2020-04-15'].map(d => ({ d }));
 const data = {
@@ -13,6 +13,20 @@ const data = {
   events: [['2020-04-01', 'jobs', [[1, 2]], 0], ['2020-04-08', 'fed', [[0.25, 1.25]], 1], ['2020-04-09', 'wasde', [[2092, 1892], [480, 425]], 0],
     ['2020-04-10', 'jobs', [[-701, 275], [4.4, 3.5]], 0], ['2020-04-15', 'fed', [[0.25, 0.25]], 2], ['2020-04-20', 'jobs', null, 0]],
 };
+
+describe('Hurrikan-Signale', () => {
+  // Mon 2020-09-07 .. Fri 2020-09-25, weekdays
+  const wd = Array.from({ length: 19 }, (_, k) => new Date(Date.UTC(2020, 8, 7 + k)).toISOString().slice(0, 10)).filter(d => ![0, 6].includes(new Date(d).getUTCDay())).map(d => ({ d }));
+  const ev = (type, ...days) => ({ types: {}, events: days.map(d => [d, type, [[150, null], [40, null]], 4]) }), on = (data, sym) => [...stormDays(data, sym, wd)].map(([i, x]) => `${wd[i].d} ${x.dir}`);
+  it('Orangensaft: nur die erste Warnung eines Sturms, am Wochenende die nächste Kerze', () => {
+    assert.deepEqual(on(ev('hurrfla', '2020-09-12', '2020-09-14', '2020-09-24'), 'OJ'), ['2020-09-14 long', '2020-09-24 long']);
+  });
+  it('Golf: erst wenn die ruhigen Tage vorbei sind; eine neue Warnung hebt es auf', () => {
+    const d = ev('hurrgulf', '2020-09-08', '2020-09-10', '2020-09-18');
+    assert.deepEqual(on(d, 'NG'), ['2020-09-14 long', '2020-09-21 long']); assert.deepEqual(on(d, 'CL'), ['2020-09-09 short', '2020-09-11 short', '2020-09-21 short']);
+    assert.deepEqual(on(ev('hurrgulf', '2020-09-24'), 'NG'), []); assert.deepEqual(on(d, 'GC'), []);
+  });
+});
 
 describe('Termine', () => {
   const gc = eventLayer(data, 'GC', bars), zc = eventLayer(data, 'ZC', bars);

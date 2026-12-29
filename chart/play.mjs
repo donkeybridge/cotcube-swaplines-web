@@ -6,18 +6,20 @@ import { linesInView, priceAt } from './core.mjs';
 import { createPlay, cleanStrat, STRATS } from './uat/core/play.mjs';
 import { rulesFor, ruleSpec } from './uat/core/rules.mjs';
 
-export const PLAY_DEFAULT = { v: 2, mode: 'all', pick: 0, strats: STRATS };
+export const PLAY_DEFAULT = { v: 3, mode: 'all', pick: 0, strats: STRATS };
 export const MODES = [['one', '1 Strategie'], ['all', `${STRATS.length} Strategien`], ['markets', '4 Märkte']];
 const MAX = 4, ALL = new Set(['5', '1', 'q', 's']), RUN_MS = 350, LIMIT = 750;
 export function cleanPlay(p) {
   const strats = STRATS.map((d, k) => {
     const s = Array.isArray(p?.strats) && p.strats[k] ? p.strats[k] : d;
-if (p?.v === 2 || s === d) return cleanStrat(s);
-    // stored before two defaults changed: the fixed stop became 1-2-3, pullback orders stand 20 candles
+if (p?.v === 3 || s === d) return cleanStrat(s);
+    // stored before defaults changed: the pullback became the limit in front of the line, the fixed stop 1-2-3, pullback orders stand 20 candles
+    if (s.name === 'Rücksetzer, 2 ATR, 2 R' && s.entry?.id === 'ruecksetzer') return cleanStrat(d);
+    if (p?.v === 2) return cleanStrat(s);
     if (s.name === 'Ausbruch, fester Stop, 2 R' && s.stop?.id === 'kerzen') return cleanStrat({ ...s, name: d.name, stop: d.stop });
     return cleanStrat(s.days === 10 ? { ...s, days: undefined } : s);
   });
-  return { v: 2, mode: MODES.some(([m]) => m === p?.mode) ? p.mode : 'all', pick: STRATS[p?.pick] ? p.pick : 0, strats };
+  return { v: 3, mode: MODES.some(([m]) => m === p?.mode) ? p.mode : 'all', pick: STRATS[p?.pick] ? p.pick : 0, strats };
 }
 
 function h(tag, attrs = {}, ...kids) {
