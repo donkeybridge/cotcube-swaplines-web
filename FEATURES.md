@@ -235,6 +235,11 @@ Vorläufig: halbe durchschnittliche Tagesspanne der letzten 20 Tage (im Chart ei
 
 ## Daten
 
+### Rolltag des laufenden Monats ist vorläufig (2026-12-29)
+Die Rollregel zählt vom letzten Handelstag des Monats zurück. Vor Monatsende verschob sich der Rolltag beim Neubau um einen Tag (NG, ZM, OJ
+im Dezember 2026), dadurch ändern sich alle früheren bereinigten Kurse um denselben Faktor (0,3 bis 2 %). Vor dem Live-Betrieb festhalten:
+einmal gerollt bleibt gerollt, sonst passen Kurse und Linien eines laufenden Kontos nicht mehr zusammen.
+
 ### Neue COT-Märkte
 SOFR-3M (Nachfolger von GE), ZB 30Y, UB Ultra Bond, ZQ Fed Funds, MSCI EM und EAFE (ICE), Canola (ICE), Brent (NYMEX).
 Braucht eine Kursquelle.
