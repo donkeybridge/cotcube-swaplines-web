@@ -1,19 +1,23 @@
 // "Durchspielen": from the day set in the chart, one or several trades run candle by candle in windows of their own —
-// one strategy, four strategies on this market, or one strategy on the favourite markets (same calendar day). The
+// one strategy, all six strategies on this market, or one strategy on the favourite markets (same calendar day). Every
+// window plays both sides at once; long or short is a switch inside, it only changes what is shown. The
 // rules are those of the UAT (uat/core/play.mjs). Nothing is stored except the strategies; closing returns to the chart.
 import { linesInView, priceAt } from './core.mjs';
 import { createPlay, cleanStrat, STRATS } from './uat/core/play.mjs';
 import { rulesFor, ruleSpec } from './uat/core/rules.mjs';
 
-export const PLAY_DEFAULT = { mode: 'four', pick: 0, strats: STRATS };
-export const MODES = [['one', '1 Strategie'], ['four', '4 Strategien'], ['markets', '4 Märkte']];
+export const PLAY_DEFAULT = { v: 2, mode: 'all', pick: 0, strats: STRATS };
+export const MODES = [['one', '1 Strategie'], ['all', `${STRATS.length} Strategien`], ['markets', '4 Märkte']];
 const MAX = 4, ALL = new Set(['5', '1', 'q', 's']), RUN_MS = 350, LIMIT = 750;
 export function cleanPlay(p) {
   const strats = STRATS.map((d, k) => {
     const s = Array.isArray(p?.strats) && p.strats[k] ? p.strats[k] : d;
-    return cleanStrat(s.name === 'Ausbruch, fester Stop, 2 R' && s.stop?.id === 'kerzen' ? { ...s, name: d.name, stop: d.stop } : s); // stored before the default changed
+if (p.v === 2 || s === d) return cleanStrat(s);
+    // stored before two defaults changed: the fixed stop became 1-2-3, pullback orders stand 20 candles
+    if (s.name === 'Ausbruch, fester Stop, 2 R' && s.stop?.id === 'kerzen') return cleanStrat({ ...s, name: d.name, stop: d.stop });
+    return cleanStrat(s.days === 10 ? { ...s, days: undefined } : s);
   });
-  return { mode: MODES.some(([m]) => m === p?.mode) ? p.mode : 'four', pick: [0, 1, 2, 3].includes(p?.pick) ? p.pick : 0, strats };
+  return { v: 2, mode: MODES.some(([m]) => m === p?.mode) ? p.mode : 'all', pick: STRATS[p?.pick] ? p.pick : 0, strats };
 }
 
 function h(tag, attrs = {}, ...kids) {
@@ -41,18 +45,23 @@ export function linesNear(raw, bars, day, ratio) {
   return { up: pick('u', 'f', 1), down: pick('l', 'r', -1) };
 }
 
-// host: { sym, date, long, prefs, save(), favorites, source(sym) -> { market, bars, rolls, raw }, first, ratio }
+// host: { sym, date, prefs, save(), favorites, source(sym) -> { market, bars, rolls, raw }, first, ratio }
 export async function openPlay(host) {
-  const { prefs } = host, side = host.long ? 'long' : 'short';
+  const { prefs } = host, SIDES = ['long', 'short'], live = w => w.runs && SIDES.some(s => !w.runs[s].done());
+  let side = 'long';
   let wins = [], big = null, timer = null, busy = false, closed = false, steps = 0;
   const grid = h('div', { class: 'play-grid' }), note = h('p', { class: 'uat-note', role: 'status' }), sums = h('div', { class: 'table-wrap' });
   const next = h('button', { class: 'chip primary', onclick: () => { stop(); advance(1); } }, 'Nächste Kerze →');
   const auto = h('button', { class: 'chip', 'aria-pressed': 'false', onclick: () => timer ? stop() : start() }, 'Laufen lassen');
   const end = h('button', { class: 'chip', onclick: () => { stop(); advance(LIMIT); } }, 'Bis zum Ende');
   const again = h('button', { class: 'chip', onclick: () => { stop(); build(); } }, 'Neu ab Stichtag');
-  const title = `${MODES.find(([m]) => m === prefs.mode)[1]} ${side}`;
+  const title = MODES.find(([m]) => m === prefs.mode)[1];
+  const sides = h('div', { class: 'chips', role: 'group', 'aria-label': 'Richtung' }, SIDES.map(s => h('button', { class: 'chip', 'aria-pressed': String(s === side), onclick: e => {
+    side = s; sides.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+    for (const w of wins) { w.run = w.runs?.[side] ?? null; if (w.run) w.msg.textContent = ''; w.px.value = ''; } refresh();
+  } }, s === 'long' ? '▲ long' : '▼ short')));
   const box = h('div', { class: 'play', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Durchspielen: ${title}`, tabindex: '-1' },
-    h('div', { class: 'play-top' }, h('h2', {}, title), next, auto, end, again, h('button', { class: 'chip', onclick: close }, 'Zurück zum Chart')), note, grid, sums,
+    h('div', { class: 'play-top' }, h('h2', {}, title), sides, next, auto, end, again, h('button', { class: 'chip', onclick: close }, 'Zurück zum Chart')), note, grid, sums,
     h('p', { class: 'note' }, 'Gleiche Regeln wie im UAT: Ausführung zum Orderpreis, bei Kurslücke zur Eröffnung; werden Stop und Ziel in einer Kerze berührt, zählt der Stop; Gebühren sind im Ergebnis drin. Die Stops stehen immer schon am Abend vorher. Zählt nicht fürs UAT.'));
 
   function keys(e) {
@@ -62,27 +71,27 @@ export async function openPlay(host) {
   }
   function close() { stop(); closed = true; window.removeEventListener('keydown', keys, true); window.removeEventListener('resize', drawAll); document.body.style.overflow = ''; box.remove(); }
   function stop() { clearInterval(timer); timer = null; auto.setAttribute('aria-pressed', 'false'); auto.textContent = 'Laufen lassen'; }
-  function start() { if (wins.every(w => !w.run || w.run.done())) return; timer = setInterval(() => advance(1), RUN_MS); auto.setAttribute('aria-pressed', 'true'); auto.textContent = 'Anhalten'; }
+  function start() { if (!wins.some(live)) return; timer = setInterval(() => advance(1), RUN_MS); auto.setAttribute('aria-pressed', 'true'); auto.textContent = 'Anhalten'; }
 
   async function advance(n) {
     if (busy) return;
     busy = true;
     try {
       while (n-- > 0 && !closed) {
-        const live = await Promise.all(wins.map(async w => w.run && !w.run.done() ? (await w.run.step(), true) : false));
-        if (!live.some(Boolean)) break;
+        if (!wins.some(live)) break;
+        await Promise.all(wins.filter(w => w.runs).flatMap(w => SIDES.map(s => w.runs[s].step())));
         steps++;
         if (n > 0 && steps % 40 === 0) { refresh(); await new Promise(r => setTimeout(r, 0)); }
       }
     } catch (e) { note.textContent = `Fehler: ${e.message}`; stop(); }
     busy = false;
-    if (wins.every(w => !w.run || w.run.done())) stop();
+    if (!wins.some(live)) stop();
     refresh();
   }
 
   // one window; restart(w) plays it again up to the current candle, e.g. after its strategy was changed
   function makeWin(sym, k) {
-    const w = { sym, k, run: null, src: null, cv: h('canvas', { class: 'play-cv', role: 'img', 'aria-label': 'Verlauf des Trades' }), head: h('div', { class: 'play-head' }), foot: h('div', { class: 'play-foot' }), msg: h('span', { class: 'uat-note', role: 'status' }) };
+    const w = { sym, k, runs: null, run: null, src: null, cv: h('canvas', { class: 'play-cv', role: 'img', 'aria-label': 'Verlauf des Trades' }), head: h('div', { class: 'play-head' }), foot: h('div', { class: 'play-foot' }), msg: h('span', { class: 'uat-note', role: 'status' }) };
     const px = h('input', { type: 'number', step: 'any', class: 'uat-px', 'aria-label': 'Stop von Hand' });
     const hand = fn => async () => { if (busy) return; w.msg.textContent = ''; try { await fn(); } catch (e) { w.msg.textContent = e.message; } refresh(); };
     w.px = px;
@@ -98,21 +107,24 @@ export async function openPlay(host) {
       const { market, bars, rolls, raw } = w.src, day = bars.findLastIndex(b => b.d <= host.date);
       if (day < 60) throw new Error('Für diesen Tag gibt es hier keine Kurse');
       const memo = new Map(), linesAt = d => { if (!memo.has(d)) memo.set(d, raw ? linesNear(raw, bars, d, host.ratio) : {}); return memo.get(d); };
-      const run = createPlay({ market, bars, rolls, day, side, strat: prefs.strats[w.k], linesAt, first: w.sym === host.sym ? host.first : null });
-      await run.begin();
-      for (let n = 0; n < upto && await run.step(); n++);
-      w.run = run; w.msg.textContent = '';
-    } catch (e) { w.run = null; w.msg.textContent = `Geht nicht: ${e.message}`; }
+      const runs = {};
+      for (const s of SIDES) {
+        const run = runs[s] = createPlay({ market, bars, rolls, day, side: s, strat: prefs.strats[w.k], linesAt, first: w.sym === host.sym ? host.first : null });
+        await run.begin();
+        for (let n = 0; n < upto && await run.step(); n++);
+      }
+      w.runs = runs; w.run = runs[side]; w.msg.textContent = '';
+    } catch (e) { w.runs = w.run = null; w.msg.textContent = `Geht nicht: ${e.message}`; }
     refresh();
   }
   async function build() {
     if (busy) return;
     busy = true; steps = 0; big = null; note.textContent = 'Lädt …';
     const syms = prefs.mode === 'markets' ? host.favorites.slice(0, MAX) : null;
-    wins = syms ? syms.map(s => makeWin(s, prefs.pick)) : (prefs.mode === 'one' ? [prefs.pick] : [0, 1, 2, 3]).map(k => makeWin(host.sym, k));
+    wins = syms ? syms.map(s => makeWin(s, prefs.pick)) : (prefs.mode === 'one' ? [prefs.pick] : prefs.strats.map((_, k) => k)).map(k => makeWin(host.sym, k));
     grid.replaceChildren(...wins.map(w => w.el));
-    note.replaceChildren(prefs.mode === 'four' ? 'Klick auf einen Chart macht ihn groß. „Strategie ändern“ rechnet das Fenster bis zur aktuellen Kerze neu.' : '');
-    if (prefs.mode !== 'four') note.append(picker());
+    note.replaceChildren(prefs.mode === 'all' ? 'Klick auf einen Chart macht ihn groß. „Strategie ändern“ rechnet das Fenster bis zur aktuellen Kerze neu.' : '');
+    if (prefs.mode !== 'all') note.append(picker());
     if (syms && !syms.length) note.replaceChildren('Noch keine Lieblingsmärkte: im Chart mit dem Stern neben der Marktauswahl bis zu vier Märkte merken.');
     layout();
     await Promise.all(wins.map(w => restart(w, 0)));
@@ -132,7 +144,7 @@ export async function openPlay(host) {
       what.textContent = `${label('entry', s.entry.id)} · Stop ${label('pstop', s.stop.id)}${s.target ? ` · Ziel ${num(s.target, 1)} R` : ''}`;
       const rule = (kind, key, label) => {
         const r = rulesFor(kind).find(x => x.id === s[key].id);
-        return h('div', {}, h('label', {}, `${label} `, h('select', { onchange: e => set({ [key]: ruleSpec(kind, { id: e.target.value }) }) }, rulesFor(kind).map(x => h('option', { value: x.id, selected: x.id === r.id }, x.label)))),
+        return h('div', {}, h('label', {}, `${label} `, h('select', { onchange: e => set({ [key]: ruleSpec(kind, { id: e.target.value }), ...(key === 'entry' ? { days: undefined } : {}) }) }, rulesFor(kind).map(x => h('option', { value: x.id, selected: x.id === r.id }, x.label)))),
           Object.entries(r.params).map(([n, p]) => h('label', {}, ` ${p.label} `, numIn(s[key][n], p, v => set({ [key]: { ...s[key], [n]: v } })))));
       };
       body.replaceChildren(
@@ -161,14 +173,18 @@ export async function openPlay(host) {
         if (document.activeElement !== w.px && w.run.stop()) w.px.value = +w.run.stop().toFixed(w.src.dec);
       }
     }
-    const all = wins.every(w => !w.run || w.run.done()), day = wins.find(w => w.run)?.run;
+    const all = !wins.some(live), day = wins.find(w => w.run)?.run;
     next.disabled = end.disabled = auto.disabled = all;
-    sums.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ['', 'Ergebnis', 'Stand', 'Kerzen'].map((t, i) => h('th', i % 2 ? { class: 'num' } : {}, t)))),
-      h('tbody', {}, wins.map(w => { const r = w.run?.r() ?? null; return h('tr', {}, h('td', {}, prefs.mode === 'markets' ? w.src?.name ?? w.sym : prefs.strats[w.k].name), h('td', { class: 'num' }, rText(r)), h('td', {}, w.run ? state(w.run) : '–'), h('td', { class: 'num' }, w.run?.entry ? w.run.day() - w.run.entry.day + 1 : '–')); }))));
+    // both sides next to each other; the side shown above is bold
+    const cell = (w, s) => { const r = w.runs?.[s], t = r ? `${rText(r.r())} · ${r.status === 'beendet' ? r.note : r.status}` : '–'; return h('td', {}, s === side ? h('b', {}, t) : t); };
+    const sum = s => { const l = wins.map(w => w.runs?.[s].r()).filter(r => r != null); return l.length ? rText(l.reduce((a, b) => a + b, 0)) : '–'; };
+    sums.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ['', '▲ long', '▼ short'].map(t => h('th', {}, t)))),
+      h('tbody', {}, wins.map(w => h('tr', {}, h('td', {}, prefs.mode === 'markets' ? w.src?.name ?? w.sym : prefs.strats[w.k].name), SIDES.map(s => cell(w, s)))),
+        wins.length > 1 ? h('tr', {}, h('td', {}, 'Summe'), SIDES.map(s => h('td', {}, sum(s)))) : null)));
     box.dataset.day = day ? day.bars[day.day()].d : '';
     drawAll();
   }
-  function layout() { grid.classList.toggle('single', wins.length === 1 || !!big); for (const w of wins) w.el.hidden = !!big && big !== w; drawAll(); }
+  function layout() { grid.classList.toggle('four', wins.length === 4); grid.classList.toggle('single', wins.length === 1 || !!big); for (const w of wins) w.el.hidden = !!big && big !== w; drawAll(); }
   const drawAll = () => { for (const w of wins) if (!w.el.hidden && w.run) drawRun(w.cv, w.run, w.src.dec, big === w || wins.length === 1 ? 160 : 90); };
 
   document.body.append(box); document.body.style.overflow = 'hidden';

@@ -763,14 +763,14 @@ function eventButtons() {
 eventButtons();
 // playing trades through from the day shown (play.mjs), in windows on top of the chart
 let playing = false;
-async function play(long) {
+async function play() {
   const out = $('play-note');
   if (asOf === null) { out.textContent = 'Erst einen Stichtag wählen.'; return; }
   if (playing) return;
   playing = true; out.textContent = '';
   const space = curSpace, level = curLevel, mark = pinnedLines().map(l => snapshot(l, asOf, MIN_LEN)).filter(Boolean);
   try {
-    await openPlay({ sym: curSym, date: bars[asOf].d, long, prefs: settings.play, save: persist, favorites: settings.favorites, ratio: sel.ratio,
+    await openPlay({ sym: curSym, date: bars[asOf].d, prefs: settings.play, save: persist, favorites: settings.favorites, ratio: sel.ratio,
       first: mark.length === 1 ? mark[0] : null,
       source: async sym => {
         const mk = await marketCache.get(sym), tol = mk.tol?.[space]?.[level], b = mk.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c }));
@@ -784,7 +784,7 @@ function playButtons() {
   const btn = (text, attrs, fn) => { const b = document.createElement('button'); Object.assign(b, { className: 'chip', textContent: text, ...attrs }); b.addEventListener('click', fn); return b; };
   const name = MODES.find(([m]) => m === settings.play.mode)[1];
   $('play-modes').replaceChildren(...MODES.map(([m, t]) => { const b = btn(t, {}, () => { settings.play.mode = m; persist(); playButtons(); }); b.setAttribute('aria-pressed', m === settings.play.mode); return b; }));
-  $('play-go').replaceChildren(btn(`▲ ${name} long`, { id: 'play-long' }, () => play(true)), btn(`▼ ${name} short`, { id: 'play-short' }, () => play(false)));
+  $('play-go').replaceChildren(btn(`▶ ${name} durchspielen`, { id: 'play-start' }, play));
 }
 playButtons();
 $('set-prefetch').checked = settings.prefetch;

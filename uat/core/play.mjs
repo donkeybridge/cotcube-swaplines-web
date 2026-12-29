@@ -20,13 +20,15 @@ const x = (value, label = 'mal ATR') => ({ label, value, min: 0.1, step: 0.1 });
 const extreme = (c, k, low) => { let v = null; for (let j = 0; j < k && c.bar(j); j++) { const p = low ? c.bar(j).l : c.bar(j).h; v = v == null ? p : low ? Math.min(v, p) : Math.max(v, p); } return v; };
 const dir = c => c.long ? 1 : -1;
 
+// days: how long the order stands unless the strategy says otherwise. Pullbacks that come at all come within 20 candles
+// (8 markets, 2015-2025: filled after 10 / 20 / 30 / 60 candles 54 / 61 / 63 / 63 %).
 addRule('entry', 'linie', { label: 'Bruch der Swapline', params: { ticks: ticks(1) },
   fn: (c, p) => c.ahead ? { type: 'line', line: c.ahead, offset: p.ticks } : `keine ${c.long ? 'fallende Linie über' : 'steigende Linie unter'} dem Kurs` });
 addRule('entry', 'markt', { label: 'Markt, nächste Eröffnung', fn: () => ({ type: 'market' }) });
 addRule('entry', 'ausbruch', { label: 'Bruch des letzten Hochs/Tiefs', params: { n: n('Kerzen', 5), ticks: ticks(1) },
   fn: (c, p) => ({ type: 'stop', price: extreme(c, p.n, !c.long) + dir(c) * p.ticks * c.tick }) });
-addRule('entry', 'ruecksetzer', { label: 'Rücksetzer (Limit)', params: { x: x(1) }, fn: (c, p) => ({ type: 'limit', price: c.bar(0).c - dir(c) * p.x * c.atr }) });
-addRule('entry', 'anlinie', { label: 'Rücksetzer an die Swapline', follow: true, params: { ticks: ticks(1) },
+addRule('entry', 'ruecksetzer', { label: 'Rücksetzer (Limit)', days: 20, params: { x: x(1) }, fn: (c, p) => ({ type: 'limit', price: c.bar(0).c - dir(c) * p.x * c.atr }) });
+addRule('entry', 'anlinie', { label: 'Rücksetzer an die Swapline', follow: true, days: 20, params: { ticks: ticks(1) },
   fn: (c, p) => c.behind ? { type: 'limit', price: linePrice(c.behind, c.day + 1) + dir(c) * p.ticks * c.tick } : `keine ${c.long ? 'steigende Linie unter' : 'fallende Linie über'} dem Kurs` });
 
 addRule('pstop', 'stab', { label: 'Stab für Stab nachziehen', trail: true, params: { ticks: ticks(1) },
@@ -45,12 +47,16 @@ export const STRATS = [
   { name: 'Linienbruch, 3 ATR nachgezogen', entry: { id: 'linie' }, stop: { id: 'zug' }, target: 0 },
   { name: 'Ausbruch, 1-2-3, 2 R', entry: { id: 'ausbruch' }, stop: { id: '123' }, target: 2 },
   { name: 'Rücksetzer, 2 ATR, 2 R', entry: { id: 'ruecksetzer' }, stop: { id: 'atr' }, target: 2 },
+  { name: 'Rücksetzer an die Linie, Stop an der Linie, 3 R', entry: { id: 'anlinie' }, stop: { id: 'linie', x: 0.5 }, target: 3 },
+  // the entry does nothing here: what the others earn beyond this one comes from their entry
+  { name: 'Markt, 3 ATR nachgezogen (Van Tharp)', entry: { id: 'markt' }, stop: { id: 'zug' }, target: 0 },
 ].map(cleanStrat);
 // stored strategies: unknown rules and wrong numbers fall back to defaults
 export function cleanStrat(s) {
   const spec = (kind, v, d) => { try { return ruleSpec(kind, v); } catch { return ruleSpec(kind, { id: d }); } };
-  return { name: String(s?.name ?? 'Strategie').slice(0, 60), entry: spec('entry', s?.entry, 'linie'), stop: spec('pstop', s?.stop, 'stab'),
-    target: Number.isFinite(s?.target) && s.target > 0 ? s.target : 0, days: Number.isInteger(s?.days) && s.days > 0 ? s.days : 10, roll: s?.roll !== false };
+  const entry = spec('entry', s?.entry, 'linie');
+  return { name: String(s?.name ?? 'Strategie').slice(0, 60), entry, stop: spec('pstop', s?.stop, 'stab'),
+    target: Number.isFinite(s?.target) && s.target > 0 ? s.target : 0, days: Number.isInteger(s?.days) && s.days > 0 ? s.days : ruleOf('entry', entry.id).days ?? 10, roll: s?.roll !== false };
 }
 
 const preps = new WeakMap(), prep = bars => { if (!preps.has(bars)) preps.set(bars, prepare(bars)); return preps.get(bars); };
@@ -107,7 +113,8 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
     const inn = !before && fills.find(f => (f.data.side === 'buy') === long);
     if (inn) {
       const o = run.events.find(e => e.type === 'order.place' && e.data.id === 'e').data;
-      run.entry = { day: d, price: inn.data.price, stop: o.protect }; run.stops.push([d, o.protect]); run.status = 'läuft';
+      const protect = run.events.findLast(e => e.type === 'order.modify' && e.data.id === 'e' && e.data.protect != null)?.data.protect ?? o.protect;
+      run.entry = { day: d, price: inn.data.price, stop: protect }; run.stops.push([d, protect]); run.status = 'läuft';
       best = inn.data.price; // the entry candle itself: its extreme may lie before the entry
     }
     const out = fills.find(f => (f.data.side === 'buy') !== long);
@@ -118,9 +125,12 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
     if (!pos()) {
       const o = entryOrder();
       if (!o) { fail({ Spielpause: 'Einstiegsorder zum Jahresende gelöscht', 'Kontrakt läuft aus': 'Einstiegsorder vor dem Kontraktende gelöscht' }[run.events.findLast(e => e.type === 'order.autocancel')?.data.reason] ?? `in ${st.days} Kerzen nicht erreicht`); return false; }
-      if (ruleOf('entry', st.entry.id).follow) {
-        const c = ctx(), q = ruleOf('entry', st.entry.id).fn(c, st.entry);
-        if (q.price && (q.price - o.protect) * sg >= tick) { run.line = c.behind; await add('order.modify', { id: 'e', price: q.price, auto: true }); }
+      // an order that moves with its line takes its stop along (asked again every evening); no valid stop: all stays
+      const follow = ruleOf('entry', st.entry.id).follow;
+      if (follow || o.type === 'line') {
+        const c = ctx(), q = follow ? ruleOf('entry', st.entry.id).fn(c, st.entry) : { price: o.price };
+        const px = q.price ? ruleOf('pstop', st.stop.id).fn({ ...c, entry: q.price }, st.stop) : null;
+        if (px != null && (q.price - px) * sg >= tick * 0.999) { if (follow) run.line = c.behind; await add('order.modify', { id: 'e', price: q.price, protect: px, auto: true }); }
       }
       return true;
     }

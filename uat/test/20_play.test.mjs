@@ -63,6 +63,12 @@ describe('Durchspielen', () => {
     await go(r, 4); assert.ok(r.entry); near(r.stops.at(-1)[1], 990 + 2 * (r.day() + 1 - 59) - 0.25 * r.atr());
     assert.match((await play(data(up), { entry: { id: 'linie' } })).note, /keine fallende Linie/);
   });
+  it('wandert die Order mit der Linie, geht ihr Stop mit; R zählt ab dem neuen Stop', async () => {
+    const down = { s: 'l', d: 'r', p: 980, m: 2, e: 59, log: false }, d = { ...data([1000, 1000, 1000, 1000, 1000, 1000, 995, 990, 985, 980]), linesAt: () => ({ down }) };
+    const r = createPlay({ ...d, side: 'long', strat: strat({ entry: { id: 'anlinie', ticks: 1 }, stop: { id: 'linie', x: 0.5 } }) }); await r.begin();
+    near(r.order().price - r.order().protect, 0.1 + 2); await go(r, 4); near(r.order().price, 990.1); near(r.order().protect, 988);
+    await go(r); near(r.entry.price - r.entry.stop, 2.1); near(r.stops[0][1], r.entry.stop); assert.ok(r.r() < 0 && r.r() > -4);
+  });
   it('Kontraktende: gesperrt in den letzten 3 Kerzen; gerollt wird mit Stop und Ziel, auf Wunsch nicht', async () => {
     assert.match((await play(data(up, { rollAt: 3 }), {})).note, /Kontrakt/);
     const r = await go(await play(data(up, { rollAt: 6 }), { target: 8 })); assert.equal(r.exit.why, 'Ziel'); near(r.exit.price, 1041); assert.ok(r.events.some(e => e.type === 'position.roll'));
@@ -81,6 +87,7 @@ describe('Durchspielen', () => {
     }
   });
   it('gespeicherte Strategien werden bereinigt', () => {
+    assert.equal(cleanStrat({ entry: { id: 'ruecksetzer' } }).days, 20); assert.equal(cleanStrat({ entry: { id: 'ruecksetzer' }, days: 7 }).days, 7); assert.equal(STRATS.length, 6);
     const s = cleanStrat({ entry: { id: 'gibtsnicht' }, stop: { id: 'atr', x: -5 }, target: 'x', days: 0 });
     assert.equal(s.entry.id, 'linie'); assert.equal(s.stop.x, 0.1); assert.equal(s.target, 0); assert.equal(s.days, 10); assert.equal(cleanStrat(null).stop.id, 'stab');
     assert.equal(rulesFor('entry').length, 5); assert.equal(rulesFor('stop').length, 1);

@@ -93,8 +93,9 @@ Achtung Vorgriff: für das Spiel nur, was am Spieltag bekannt war (Advisories st
 Wunsch des Users, Bild: eine Subshell. Vom eingestellten Tag im Chart aus einen Trade Kerze für Kerze durchspielen, mit
 Ordereingabe und Stop in verschiedenen Modi; danach zurück an dieselbe Stelle. Nichts wird gespeichert, zählt nicht für live.
 Mehrere Strategien zugleich in eigenen Fenstern; Favoriten auf Knopfdruck starten („4 Favoriten long“).
-Entscheidung: „4 Favoriten“ gibt es in beiden Bedeutungen, umschaltbar: vier Strategien auf demselben Markt und Tag, oder
+Entscheidung: „4 Favoriten“ gibt es in beiden Bedeutungen, umschaltbar: alle Strategien (inzwischen sechs) auf demselben Markt und Tag, oder
 eine Strategie auf den ersten vier Lieblingsmärkten am selben Tag.
+Long oder short wird erst im Fenster umgeschaltet; beide Seiten laufen immer mit (2 × 6).
 Umgesetzt (`chart/play.mjs`, `uat/core/play.mjs`): fünf Einstiege, sechs Stops (auch hinter Punkt 3 eines 1-2-3), Ziel in R; Eingriff von Hand (Stop setzen,
 schließen). Offen: freie Ordereingabe im Fenster, Teilverkäufe.
 
