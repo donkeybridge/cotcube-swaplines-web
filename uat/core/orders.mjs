@@ -68,10 +68,11 @@ export function linePriceFor(order, day, tick) {
 // new order: checks the lock window and the fields, then appends order.place. validity { days: n } = valid for the next
 // n candles of its market (1 = only the next one), { days: null } = until the contract ends; no validity = 10 candles.
 // The contract end itself is enforced by the session (contractEnds), for every order.
-export async function placeOrder(events, state, { order, now, holidays = [] }) {
+export async function placeOrder(events, state, { order, now, holidays = [], bars = null, rolls = null }) {
   if (isOrderLocked(state, now, { holidays })) throw new Error('Ordereingabe gesperrt (15:30–22:30)');
   if (state.orders[order.id] || state.stash[order.id]) throw new Error(`Order ${order.id} gibt es schon`);
   validate(order, state);
+  if (bars && order.role === 'entry' && entryClosed(state, order.market, bars, rolls)) throw new Error('Kein Einstieg mehr: Der Kontrakt läuft aus. Ab seiner letzten Kerze geht es im neuen Kontrakt weiter');
   const leg = state.legs[order.market], v = order.validity ?? DEFAULT_VALIDITY;
   const data = { ...order, validity: v, placedDay: leg.day, expires: v.days == null ? null : leg.day + v.days };
   if (order.type === 'line') data.price = linePriceFor(order, leg.day, leg.tick ?? 0);
@@ -174,9 +175,17 @@ export function autoExitReason(state, market, bars, rolls) {
   const leg = state.legs[market];
   if (!leg.position.qty) return null;
   if (state.autoExit?.[market]) return 'user';
-  if (state.rollPlan?.[market] || leg.day + 1 >= bars.length || !(rolls ?? []).some(r => r[0] > bars[leg.day + 1].d)) return null;
-  return candlesToContractEnd(bars, rolls, leg.day) <= (state.params?.exits?.days ?? EXIT_DAYS) ? 'contract' : null;
+  return !state.rollPlan?.[market] && lastCandles(bars, rolls, leg.day, exitDays(state)) ? 'contract' : null;
 }
+export const exitDays = state => state.params?.exits?.days ?? EXIT_DAYS;
+// would an order placed after bar `day` meet one of the last n candles of a contract that is followed by another?
+export const lastCandles = (bars, rolls, day, n = EXIT_DAYS) =>
+  day + 1 < bars.length && (rolls ?? []).some(r => r[0] > bars[day + 1].d) && candlesToContractEnd(bars, rolls, day) <= n;
+// no entries in those candles, whether or not a position is to be rolled: standing entry orders end, new ones are refused
+export const entryClosed = (state, market, bars, rolls) => lastCandles(bars, rolls, state.legs[market].day, exitDays(state));
+export const entriesEnd = (state, market, bars, rolls) => !entryClosed(state, market, bars, rolls) ? []
+  : [...Object.values(state.orders), ...Object.values(state.stash)].filter(o => o.market === market && o.role === 'entry')
+    .map(o => ({ type: 'order.autocancel', data: { id: o.id, reason: 'Kontrakt läuft aus' } }));
 // what the automatic exit does after a candle: tighten the protective stops, or place one when the position has none
 export function autoExitSteps(state, market, bars, rolls) {
   const why = autoExitReason(state, market, bars, rolls), leg = state.legs[market], q = leg.position.qty;

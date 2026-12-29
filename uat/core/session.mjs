@@ -10,7 +10,7 @@ import { holidays as holidaysOf } from './holidays.mjs';
 import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.mjs';
 import { upcast } from './migrate.mjs';
 import { STOP_DEFAULT } from './rules.mjs';
-import { processBar, afterBar, exitsWhenFlat, autoExitSteps, autoExitReason, exitRule, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
+import { processBar, afterBar, exitsWhenFlat, autoExitSteps, autoExitReason, exitRule, entryClosed, entriesEnd, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
 
 export const ROLL_ALARM = 5; // candles before the contract end from which an open position raises the roll alarm
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
@@ -112,12 +112,15 @@ export async function sync(events, { markets, now }) {
       }
       const b = { ...bars[i], f: factorOn(markets[l.market].rolls, bars[i].d) };
       opens[l.market] = b.o; factors[l.market] = b.f;
+      // entries placed before this rule existed must not fill in the last candles of a contract either
+      for (const x of entriesEnd(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
       // standing orders of this market against the new bar, then the candle, then expiry and line orders
       const hits = processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee });
       for (const x of hits) await add(ts, x.type, x.data);
       if (hits.some(x => x.type === 'fill')) for (const x of exitsWhenFlat(s, l.market)) await add(ts, x.type, x.data);
       await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: b.f } });
       for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
+      for (const x of entriesEnd(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
       // automatic exit: stop to the last bar (switched on by the player, or in the last candles of the contract)
       for (const x of autoExitSteps(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
       // last candle of the contract: whatever still stands ends with it (positions and orders are rolled consciously)
@@ -183,7 +186,7 @@ export function sessionView(state, { markets, events, now }) {
     return { market: l.market, position: { ...leg.position }, exitRule: exitRule(state, l.market), rollPlanned: !!state.rollPlan?.[l.market], autoExit: autoExitReason(state, l.market, bars, markets[l.market].rolls),
       rollIn: hasNext && leg.position.qty && left <= ROLL_ALARM ? left : null, pauseIn: upcomingPause(bars, leg.day),
       factor: factorOn(markets[l.market].rolls, bars[leg.day].d),
-      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: left,
+      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: left, entryClosed: entryClosed(state, l.market, bars, markets[l.market].rolls),
       bars: bars.slice(0, leg.day + 1).map((b, j) => ({ d: labels[j], o: b.o, h: b.h, l: b.l, c: b.c })) };
   });
   const eq = equity(state), m = margin(state);
