@@ -55,6 +55,11 @@ Quellen prüfen: ALFRED (FRED mit Datenständen zum Veröffentlichungstag), USDA
 Entschieden (2026-12-27): Für das UAT werden die Marktdaten für alle Märkte einmal gezogen und mit Datum
 vorgehalten (Termine und Werte). Für den Live-Betrieb wird das anders gebaut.
 Gehört zum Berater (Phase 8); die Ankündigung im Spielleiter-Banner kann früher kommen.
+Stand 2026-12-29: geholt sind Hurrikane (NHC, pipeline/fetch_nhc.sh) und 13 US-Konjunkturreihen mit Terminen und
+Erstwerten (ALFRED, pipeline/fetch_alfred.py; Erstwerte erst ab vintage_start echt). Gesperrt (403, vermutlich nur
+aus den USA erreichbar, auch im Browser des Users): EIA (Seite und API), NASS, ESMIS/WASDE. FRED führt die
+EIA-Wochenbestände nicht. Offen: FOMC-Termine aus dem Fed-Kalender; Termine von EIA/USDA aus Jahreskalendern
+rekonstruieren; Werte von EIA/USDA brauchen einen anderen Weg.
 
 ### Unvorhergesehene Ereignisse: Hurrikane und Co. (2026-12-29)
 Neben den Terminen auch ungeplante Ereignisse als Handelsereignisse vorhalten (Datum, wie damals bekannt), im Spiel
