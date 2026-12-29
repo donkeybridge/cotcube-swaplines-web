@@ -170,8 +170,10 @@ export function displayDates(bars, day, { now, holidays = [] }) {
 // what the session screen shows: per market the bars up to today with real dates; the account with margin
 export function sessionView(state, { markets, events, now }) {
   const start = upcast(events[0]), hs = realHolidays(start.data.holidays, start.ts, now);
+  // the dates count back from today, the same for every market: one list for the longest history, cut per market
+  const maxDay = Math.max(...start.data.legs.map(l => state.legs[l.market].day)), dates = displayDates(null, maxDay, { now, holidays: hs });
   const legs = start.data.legs.map(l => {
-    const bars = markets[l.market].bars, leg = state.legs[l.market], labels = displayDates(bars, leg.day, { now, holidays: hs });
+    const bars = markets[l.market].bars, leg = state.legs[l.market], labels = dates.slice(maxDay - leg.day);
     return { market: l.market, position: { ...leg.position }, pauseIn: upcomingPause(bars, leg.day),
       factor: factorOn(markets[l.market].rolls, bars[leg.day].d),
       ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: candlesToContractEnd(bars, markets[l.market].rolls, leg.day),

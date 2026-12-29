@@ -2,12 +2,13 @@
 // (fills, protective stop, pause, checkpoints, chain) as in a real-time account. Real-time accounts refuse the step.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { startSession, sync, step, sessionNow, isPractice, sessionView, saveSession, openSession, listSessions } from '../core/session.mjs';
+import { startSession, sync, step, sessionNow, isPractice, sessionView, saveSession, openSession, listSessions, displayDates } from '../core/session.mjs';
 import { placeOrder, modifyOrder, cancelOrder } from '../core/orders.mjs';
 import { verifyChain } from '../core/log.mjs';
 import { replay } from '../core/state.mjs';
 import { trades } from '../core/trades.mjs';
 import { memoryStore } from '../core/store.mjs';
+import { holidays } from '../core/holidays.mjs';
 
 const BARS = [];
 for (let t = Date.parse('2012-01-02T12:00:00Z'); t < Date.parse('2020-01-01T12:00:00Z'); t += 86400000) {
@@ -131,5 +132,14 @@ describe('Ausstiege schließen nur', () => {
     const s = await replay(ev);
     assert.ok(Math.abs(ev.findLast(e => e.type === 'fill').data.qty - 0.6) < 1e-9);
     assert.ok(Math.abs(s.legs.GC.position.qty) < 1e-9); assert.deepEqual(Object.keys(s.orders), []);
+  });
+});
+
+describe('Datumsanzeige', () => {
+  it('jeder Markt endet heute, mit denselben Daten wie einzeln gerechnet', async () => {
+    const ev = await steps(await open(true, (() => { let k = 0; return () => [0.2, 0.7, 0.4][k++ % 3]; })()), 4), now = sessionNow(ev), s = await replay(ev);
+    const v = sessionView(s, { markets: MARKETS, events: ev, now }), hs = holidays(['DE'], 2027, 2028);
+    assert.notEqual(s.legs.GC.day, s.legs.CL.day);
+    for (const l of v.legs) assert.deepEqual(l.bars.map(b => b.d), displayDates(BARS, s.legs[l.market].day, { now, holidays: hs }));
   });
 });
