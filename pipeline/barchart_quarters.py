@@ -13,6 +13,7 @@ from selenium.webdriver.firefox.service import Service
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("OUT", os.path.expanduser("~/swapdata/quarters"))
 SKIP = {"GE", "BJ", "R6", "DL", "LS"}          # as in barchart_daily.py
+SCALE = {"J6": 100}                             # yen: per 100 as in the daily files and the old collection
 FIRST, DAYS, AHEAD, PAGE = 2021, 270, 3, 5000
 MONTHS = "FGHJKMNQUVXZ"
 URL = ("/proxies/timeseries/queryminutes.ashx?symbol={}&interval=15&maxrecords={}&start={}&end={}&volume=contract&order=asc"
@@ -32,6 +33,11 @@ def contracts(sym, cycle, today):
             if ahead > AHEAD: return out[::-1]
             out.append((sym, f"{MONTHS[m - 1]}{y % 100:02d}", end))
     return out[::-1]
+
+def scaled(line, k):
+    if not k: return line
+    p = line.split(",")
+    return ",".join(p[:2] + [f"{float(x) * k:.7g}" for x in p[2:6]] + p[6:])
 
 class Feed:
     def __init__(self): self.open()
@@ -85,7 +91,7 @@ def main():
             while True:                          # the feed returns the newest PAGE bars of the range: go backwards
                 L = feed.page(name, start, end)
                 if L is None: ok = False; break
-                for l in L: bars[l[:16]] = l
+                for l in L: bars[l[:16]] = scaled(l, SCALE.get(sym))
                 if len(L) < PAGE: break
                 e = L[0][:16].replace("-", "").replace(" ", "").replace(":", "") + "00"
                 if e >= end: break

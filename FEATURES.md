@@ -127,7 +127,8 @@ Figur an der Linie, Risiko in $ bei Stop 2 ATR. Offen: kommende Termine, Erwähn
 
 ### Viertelstundenkurse (2026-12-29)
 Alt: `/var/cotcube/bardata/quarters`, bis Frühjahr 2021. Ab Kontrakten F21 lädt `pipeline/barchart_quarters.py` nach `~/swapdata/quarters`
-(je Kontrakt die letzten 270 Tage). Zweck: Bruch gegen Limit mit engem Stop nachrechnen, Reihenfolge innerhalb der Tageskerze.
+(je Kontrakt die letzten 270 Tage; 1.482 Kontrakte, 8,7 Mio. Kerzen, geladen 2026-12-30; Hoch und Tief stimmen an 99 % der Tage mit den
+Tageskursen überein, 10 von 64.798 Tagen fehlen; Yen mal 100). Zweck: Bruch gegen Limit mit engem Stop nachrechnen, Reihenfolge innerhalb der Tageskerze.
 
 ### Optionen auf die Futures (Wunsch 2026-12-29)
 Geprüft: Barchart liefert Tageskurse je Option, auch abgelaufene, ab dem ersten Handelstag (z. B. `GCZ25|3500C` 2023-07-10 bis 2025-11-24,
@@ -143,6 +144,9 @@ Margin. Neu: Kurslücken bei Quartalszahlen, Dividenden, Splits, Short nur einge
 Geprüft bei Barchart (5.000 Kerzen je Anfrage, US-Aktien mindestens ab 2007): übernommene Firmen sind da (ATVI), Lehman und Enron
 nicht. Ein Test nur mit heute noch gelisteten Firmen wäre geschönt (Überlebende). London (`.LN`), Paris (`.FP`) und Xetra (`.D.DX`)
 gehen, aber kürzer (SAP Xetra ab 2020, LVMH ab 2016); Zürich und Tokio unter den probierten Kürzeln nicht.
+Entschieden (2026-12-30): nur Aktien, die der User bei tradegate.direct handeln kann. Laut Anbieterseite: über 7.000 Aktien, 7:30–22 Uhr,
+keine Ordergebühr, nur Spread, Kauf ab 500 €; Limit, Stop, Trailing Stop, OCO. Kein Leerverkauf gefunden; short nur über Mini Futures auf die
+300 liquidesten Aktien. Optionen und Futures dort nicht. Erster Test daher long. Liste und Kurse: `pipeline/barchart_stocks.py`, `~/swapdata/stocks`.
 
 ## Signale
 

@@ -20,6 +20,7 @@ Tickgrößen-Korrekturen gegenüber `symbols.csv`: SB 0,01, KC 0,05, CT 0,01, J6
 | fetch_usda.py | WASDE-Archiv und NASS Quick Stats ab 2000 über einen Rechner in den USA nach ~/swapdata/events/usda |
 | fetch_termine.py | Fed-Sitzungen, Leitzins, EIA-Lager, Konjunkturreihen mit allen Datenständen nach ~/swapdata/events |
 | barchart_quarters.py | Viertelstundenkurse ab 2021 je Kontrakt nach ~/swapdata/quarters; fortsetzbar, `OUT=` für anderen Ordner |
+| barchart_stocks.py | Tageskurse von Aktien und ETFs ab 2000 nach ~/swapdata/stocks (Liste in list.csv), um Splits bereinigt |
 | rebuild_daily.sh | alle Linien mit den neuesten Kursen neu nach ~/swapdata/build, schaltet erst um, wenn alles vollständig ist |
 | breakfast.mjs | rechnet das Frühstück (`breakfast.json`), wird von site.sh aufgerufen |
 | build_events.py | baut daraus `events.json` (Termine mit Werten) für Chart und UAT |
