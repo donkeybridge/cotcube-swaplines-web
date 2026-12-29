@@ -6,8 +6,10 @@
 //   addRule('signal', id, { group, names: [long, short], short: [long, short], params, fn: (ctx, params) => hit | [hits] | null })
 //   ctx: bar(k) candle k days back; range = average daily range of the 20 days before today; tick
 //        body(k), up(k) / down(k) = short trend at that candle; piv(level, n) = nth last known turning point
-//        { k days back, p price, hi, fresh: recognised today }
-//   hit: { trigger, invalid, points: [[k, price], …], level? }: entry beyond trigger, wrong beyond invalid
+//        { k days back, p price, hi, fresh: recognised today, since: recognised so many days ago }
+//   hit: { trigger, invalid, points: [[k, price], …], level?, line?, open? }: entry beyond trigger, wrong beyond invalid;
+//        line: [[k, price], [k, price]] = the line whose break is the entry; open: still waiting for the entry (trigger is
+//        tomorrow's price), reported every day until it happens
 //
 // Turning points on three levels: a high counts once price has come back from it by 1.5 / 3 / 6 average daily ranges.
 import { addRule, rulesFor, ruleSpec } from './rules.mjs';
@@ -58,7 +60,7 @@ function contextOf(pre, i, g, tick) {
   return { bar, tick, range: pre.R[i], body: k => bar(k).c - bar(k).o,
     down: k => i - k >= 10 && bar(k).c < mean(k) && bar(k).c < bar(k + 5).c,
     up: k => i - k >= 10 && bar(k).c > mean(k) && bar(k).c > bar(k + 5).c,
-    piv: (level, n) => { const t = pre.turns[level], x = t.out[t.count[i] - 1 - n]; return x ? { k: i - x.i, p: g * x.p, hi: g > 0 ? x.hi : !x.hi, fresh: x.at === i } : undefined; } };
+    piv: (level, n) => { const t = pre.turns[level], x = t.out[t.count[i] - 1 - n]; return x ? { k: i - x.i, p: g * x.p, hi: g > 0 ? x.hi : !x.hi, fresh: x.at === i, since: i - x.at } : undefined; } };
 }
 
 const cleanSpecs = specs => (specs ?? rulesFor('signal').map(r => ({ id: r.id }))).map(s => ruleSpec('signal', s));
@@ -77,7 +79,8 @@ function at(pre, i, tick, specs, rules) {
         if (!h || !(h.trigger > h.invalid)) continue;
         const points = (h.points ?? [[0, h.trigger]]).map(([k, p]) => [i - k, g * p]), side = g > 0 ? 0 : 1;
         out.push({ id: r.id, group: r.group, name: r.names?.[side] ?? r.label, short: r.short?.[side] ?? r.id, dir: g > 0 ? 'long' : 'short', day: i,
-          from: Math.min(...points.map(x => x[0])), trigger: g * h.trigger, invalid: g * h.invalid, points, level: h.level ?? null });
+          from: Math.min(...points.map(x => x[0])), trigger: g * h.trigger, invalid: g * h.invalid, points, level: h.level ?? null,
+          line: h.line ? h.line.map(([k, p]) => [i - k, g * p]) : null, open: !!h.open });
       }
     }
   }
@@ -144,7 +147,45 @@ const figur = (id, names, short, params, fn, group = 'figuren') => addRule('sign
 // line through two points at k days back (k = -1: tomorrow)
 const lineAt = (a, b, k) => b.p + (b.p - a.p) / (a.k - b.k) * (b.k - k);
 
-// 1 low, 2 high, 3 higher low; entry above 2, wrong below 3
+// 1 low, 2 high, then falling: entry at the break of the line from 2 over the later highs, wrong below the low since 2
+// (= 3). The line needs a second touch, a lower high that price has turned away from. A horizontal line is the entry at 2 itself. Broken = close beyond the line; a wick through it is one more touch
+// and the line moves with it (schluss 0: the first wick already counts). While the line holds, the figure is open with
+// tomorrow's line price.
+addRule('signal', '123l', { group: '123', label: '1-2-3 Linienbruch', names: ['1-2-3 long, Bruch der Linie ab 2', '1-2-3 short, Bruch der Linie ab 2'], short: ['123', '123'],
+  params: { min: P('Rücklauf mindestens (Anteil)', 0.2), max: P('Rücklauf höchstens (Anteil)', 0.95), tage: P('Tage seit Punkt 2 mindestens', 4, 1, 2), schluss: P('Bruch per Schlusskurs (0 = schon Docht)', 1, 1) },
+  fn: (c, p) => LEVELS.flatMap((_, level) => {
+    // every high that has not been exceeded since may be point 2 (later, lower highs lie on or under its line);
+    // of several broken (or several waiting) lines the oldest counts, it is the longest
+    let broken = null, open = null, top = -Infinity;
+    for (let n = c.piv(level, 0)?.hi ? 0 : 1; ; n += 2) {
+      const two = c.piv(level, n), one = c.piv(level, n + 1);
+      if (!two || !one || two.k > FAR * 3 ** level) return [broken, open];
+      if (two.p < top) continue;
+      top = two.p;
+      const h = lineBreak(c, p, level, one, two);
+      if (h?.open) open = h; else if (h) broken = h;
+    }
+  }) });
+function lineBreak(c, p, level, one, two) {
+  let low = Infinity, kl = 0, slope = -Infinity, kt = -1, armed = false; // kt: candle of the touch that sets the line
+  const at = k => two.p + slope * (two.k - k), ready = () => { const back = (two.p - low) / (two.p - one.p); return low > one.p && back >= p.min && back <= p.max; };
+  // armed once the setting touch was a high of its own, known before day k; later wicks only move the line
+  const touched = k => armed ||= kt > k + 1 && two.k - kt >= 2 && c.bar(kt).h >= c.bar(kt + 1).h && c.bar(kt).h > c.bar(kt - 1).h;
+  const hit = (k, more) => ({ trigger: at(k) + c.tick, invalid: low - c.tick, points: [[one.k, one.p], [two.k, two.p], [kl, low]], line: [[two.k, two.p], [k, at(k)]], level, ...more });
+  const deeper = (b, k) => { if (b.l < low) { low = b.l; kl = k; } };
+  for (let k = two.k - 1; k >= 0; k--) {
+    const b = c.bar(k), old = k < two.since && two.k - k >= p.tage;
+    if (p.schluss) { if (b.l <= one.p) return null; deeper(b, k); }
+    if (old && touched(k) && ready() && (p.schluss ? b.c >= at(k) + c.tick : b.h >= at(k) + c.tick && c.bar(k + 1).c < at(k))) return k === 0 ? hit(0) : null; // first break counts
+    if (b.l <= one.p || b.h >= two.p + c.tick) return null;
+    deeper(b, k);
+    const m = Math.min(0, (b.h - two.p) / (two.k - k));
+    if (m >= slope) { slope = m; kt = k; }
+  }
+  return two.k + 1 >= p.tage && touched(-1) && ready() && c.bar(0).c < at(-1) ? hit(-1, { open: true }) : null;
+}
+
+// the same three points with the entry above 2 whatever the line does, reported once 3 is recognised
 const oneTwoThree = (c, p, level) => {
   const a = legs(c, level, 3);
   if (!a || !(a[2].p > a[0].p)) return null;
@@ -152,9 +193,9 @@ const oneTwoThree = (c, p, level) => {
   return back >= p.min && back <= p.max ? { trigger: a[1].p + c.tick, invalid: a[2].p - c.tick, points: pts(a) } : null;
 };
 const RET = { min: P('Rücklauf mindestens (Anteil)', 0.2), max: P('Rücklauf höchstens (Anteil)', 0.95) };
-figur('123', ['1-2-3 long', '1-2-3 short'], ['123', '123'], RET, oneTwoThree, '123');
+figur('123', ['1-2-3 long, waagerecht an 2', '1-2-3 short, waagerecht an 2'], ['123–', '123–'], RET, oneTwoThree, '123');
 // the same while the next larger level also stands on a higher low that still holds
-figur('123e', ['1-2-3 long auf zwei Ebenen', '1-2-3 short auf zwei Ebenen'], ['123²', '123²'], RET, (c, p, level) => {
+figur('123e', ['1-2-3 long, waagerecht an 2, zwei Ebenen', '1-2-3 short, waagerecht an 2, zwei Ebenen'], ['123²', '123²'], RET, (c, p, level) => {
   const h = level + 1 < LEVELS.length ? oneTwoThree(c, p, level) : null;
   if (!h) return null;
   const x = [0, 1, 2, 3].map(n => c.piv(level + 1, n)).filter(q => q && !q.hi); // the last two lows of the larger level

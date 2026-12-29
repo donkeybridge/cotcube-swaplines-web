@@ -91,11 +91,18 @@ liefern Auslöser und Ungültig-Punkt. Anzeige in Chart und UAT über chart/figu
 „nur an Swapline“. Wendepunkte auf drei Ebenen (ab 1,5 / 3 / 6 Tagesspannen).
 Messung (118.903 Einstiege, 43 Märkte; Einstieg am Auslöser binnen 5 Tagen, Stop am Ungültig-Punkt, höchstens 20 Tage,
 gegen Zufall in gleicher Trendlage mit gleich weitem Stop):
-- 1-2-3 mittel: +0,10 R gegen Zufall (±0,06; n 1.695; bis 2014 +0,14, ab 2015 +0,06; long +0,11, short +0,09)
+- 1-2-3 mittel mit Einstieg waagerecht an 2: +0,10 R gegen Zufall (±0,06; n 1.695; bis 2014 +0,14, ab 2015 +0,06; long +0,11, short +0,09)
 - alle übrigen Figuren: kein belegter Unterschied; Dreieck an Swapline +0,13 (±0,11, n 834), nachträglich ausgesucht
 - NR7 und Doji: Ergebnis hängt davon ab, ob am Einstiegstag Tief oder Einstieg zuerst kam; mit Tageskerzen offen
 - an Swapline insgesamt 0,00 R gegen Zufall, abseits −0,06 (±0,05)
-Offen: Lesart 1-2-3 vom User bestätigen lassen; Figur ins Ticket übernehmen; Grund des Trades im Protokoll festhalten.
+Lesart des Users (2026-12-29): Einstieg beim Bruch der Linie ab Punkt 2; der Einstieg an 2 ist der Sonderfall der
+waagerechten Linie. Regel „123l“: Linie ab 2 über die tieferen Hochs, mindestens eine zweite Berührung, Bruch per
+Schlusskurs, wartende Linien mit Preis für morgen. Gemessen (n 14.235): klein −0,01, mittel +0,04 (±0,05), groß 0,00.
+Swapline unter bzw. über der Figur (höchstens ½ Tagesspanne hinter dem Auslöser): alle Figuren +0,09 (±0,07, n 3.200),
+ohne Linie −0,03 (±0,06, n 4.068); nur SKS +0,14 (±0,17, n 301). Warten auf den Bruch der Linie bringt nichts (−0,03).
+Zufallsdaten: „mit vielen Signalen“ (mindestens 4 von 6 Arten in 5 Kerzen) und „Figur mit Linie“. Viele Signale zugleich
+sind nicht besser als wenige (4 Arten +0,03 ±0,06, 5 Arten −0,05 ±0,19).
+Offen: Figur ins Ticket übernehmen; Grund des Trades im Protokoll festhalten.
 
 ### Trades halten und abstoßen (Auswertung 2026-12-29)
 3.183 Ausbrüche in Richtung 200-Tage-Trend: nach 5 Tagen im Minus raus und sonst mit festem Stop halten +0,25 R, Stab

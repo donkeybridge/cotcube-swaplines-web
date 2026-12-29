@@ -332,3 +332,18 @@ export function changedLines(raw, from, to) {
   }
   return out;
 }
+
+// days on which several kinds of signals point the same way within the last `window` candles. kinds: { name: Map(day →
+// [1 | -1, …]) }, each kind counts once per direction. Result: Map(day → { dir, kinds: [names] }) for days with at
+// least `min` kinds that end in a signal of that day itself, the stronger direction only (a tie is no signal).
+export function denseDays(kinds, { from, to, window = 5, min = 3 }) {
+  const out = new Map(), names = Object.keys(kinds);
+  for (let d = from; d <= to; d++) {
+    const has = { 1: [], [-1]: [] };
+    let today = { 1: false, [-1]: false };
+    for (const n of names) for (const g of [1, -1]) for (let j = d; j > d - window; j--) if (kinds[n].get(j)?.includes(g)) { has[g].push(n); if (j === d) today[g] = true; break; }
+    const g = has[1].length > has[-1].length ? 1 : has[1].length < has[-1].length ? -1 : 0;
+    if (g && today[g] && has[g].length >= min) out.set(d, { dir: g, kinds: has[g] });
+  }
+  return out;
+}

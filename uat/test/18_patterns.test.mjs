@@ -58,6 +58,35 @@ const figure = (id, corners, trigger, invalid, names) => {
 };
 describe('Figuren aus Wendepunkten', () => {
   it('1-2-3: höheres Tief, Einstieg über 2', () => { figure('123', [530, 500, 515, 507, 512], 515, 507); assert.equal(found(path([530, 500, 515, 497, 505]), '123').filter(x => x.dir === 'long').length, 0); });
+  // hits of the line that starts at the high `top` on the smallest level
+  const lineHits = (bars, top, extra = {}) => { const two = bars.findIndex(b => b.h === top); return [two, [...signalsIn(prepare(bars), 0, bars.length - 1, { tick: 0.1, specs: [{ id: '123l', ...extra }] }).values()].flat()
+    .filter(x => x.dir === 'long' && x.level === 0 && x.line[0][0] === two)]; };
+  // 1 = 500, 2 = 520, down to 510, a lower high 516 (second touch), down to 511: line 520 -> 516 falls 0.25 a day
+  const base = () => path([540, 500, 520, 510, 516, 511]);
+  it('1-2-3 Linienbruch: wartet mit dem Linienpreis von morgen, meldet den ersten Schluss jenseits einmal', () => {
+    const bars = base(), n = bars.length, [two] = lineHits(bars, 520), line = 520 - 0.25 * (n - two) + 0.1;
+    assert.equal(bars[two + 16].h, 516);
+    bars.push(K(512, 517, 511.5, 516.5), K(516.5, 518, 516, 517.5));
+    const all = lineHits(bars, 520)[1], hit = all.filter(x => !x.open), eve = all.filter(x => x.open).at(-1);
+    assert.deepEqual([hit.map(x => x.day), eve.day], [[n], n - 1]);
+    for (const x of [hit[0], eve]) { assert.ok(Math.abs(x.trigger - line) < 1e-9); assert.ok(Math.abs(x.invalid - 509.9) < 1e-9); }
+    assert.ok(found(bars.map(flip), '123l').some(x => x.dir === 'short' && x.level === 0 && !x.open && x.day === n && Math.abs(1000 - x.trigger - line) < 1e-9));
+    // before the lower high there is no second touch, so the way up to it is no break
+    assert.ok(all.every(x => x.day > two + 16));
+  });
+  it('1-2-3 Linienbruch: Docht durch die Linie ist nur eine Berührung, mit schluss 0 schon der Bruch', () => {
+    const bars = base(), n = bars.length, [two] = lineHits(bars, 520);
+    bars.push(K(511, 516, 510.5, 511), K(511, 512, 510.5, 511));
+    const now = lineHits(bars, 520)[1].filter(x => x.day >= n - 1);
+    assert.deepEqual(now.map(x => [x.day, x.open]), [[n - 1, true], [n, true], [n + 1, true]]);
+    assert.ok(Math.abs(now[2].trigger - (520 - 4 / (n - two) * (n + 2 - two) + 0.1)) < 1e-9);
+    assert.deepEqual(lineHits(bars, 520, { schluss: 0 })[1].filter(x => x.day >= n).map(x => [x.day, x.open]), [[n, false]]);
+  });
+  it('1-2-3 Linienbruch: waagerechte Linie heißt Einstieg an Punkt 2', () => {
+    const bars = path([540, 500, 520, 510, 520, 511]); bars.push(K(512, 522, 511.5, 521));
+    const hit = lineHits(bars, 520)[1].filter(x => !x.open);
+    assert.equal(hit.length, 1); assert.ok(Math.abs(hit[0].trigger - 520.1) < 1e-9);
+  });
   it('1-2-3 auf zwei Ebenen: nur mit höherem Tief der größeren Ebene', () => {
     figure('123e', [560, 500, 540, 515, 530, 523, 528], 530, 523);
     assert.equal(found(path([560, 520, 540, 500, 515, 507, 512]), '123e').filter(x => x.dir === 'long').length, 0);

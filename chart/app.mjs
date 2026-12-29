@@ -1,7 +1,7 @@
 // Chart page: UI on top of core.mjs. Data per market and tolerance is fetched lazily (v2 files, inflated in a
 // worker), kept in LRU caches with a fixed size, and only lines that cross the visible box are prepared and drawn.
 import {
-  decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, createCache, loadSettings, saveSettings,
+  decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, denseDays, createCache, loadSettings, saveSettings,
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
 import { figureLayer, drawFigures, figText, figChips, cleanFigs, FIG_DEFAULT } from './figures.mjs';
@@ -10,7 +10,7 @@ import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tips: true,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
@@ -36,7 +36,7 @@ const tolsOf = (space = curSpace) => MK?.tol?.[space] ?? [];
 const curTolOf = () => tolsOf()[curLevel];
 const tolText = (t = curTolOf()) => t == null ? '–' : curSpace === 'log' ? `${num(t, 3)} %` : `${t} Ticks = ${num(t * TICK)}`;
 let curSet = null, curRaw = [], figures = null; // figures: chart figures of the current market
-const figOpt = () => ({ ratio: sel.ratio, near: settings.near });
+const figOpt = () => ({ ratio: sel.ratio, near: settings.near, last: lastBar() });
 let asOf = null, showFuture = false, pinMode = false;
 const pinned = new Set(), pendingPins = new Set();
 let hover = null, activeRow = null, mouse = null, lastVis = [], byKey = new Map();
@@ -421,7 +421,7 @@ cv.addEventListener('pointermove', ev => {
   const l = hover !== null && byKey.get(hover);
   if (l) html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
     `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
-  tip.innerHTML = html; tip.hidden = false;
+  tip.innerHTML = html; tip.hidden = !settings.tips;
   tip.style.left = (px > W - 220 ? px - tip.offsetWidth - 14 : px + 14) + 'px';
   tip.style.top = Math.max(4, Math.min(py + 14, H - tip.offsetHeight - 8)) + 'px';
 });
@@ -438,6 +438,14 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'ArrowLeft') { stepAsOf(-1); ev.preventDefault(); }
   if (ev.key === 'ArrowRight') { stepAsOf(1); ev.preventDefault(); }
 });
+// left shift alone switches the box at the mouse off and on
+function setTips(on) { settings.tips = on; persist(); $('tip-on').setAttribute('aria-pressed', on); tip.hidden = !on || !mouse; }
+$('tip-on').setAttribute('aria-pressed', settings.tips);
+$('tip-on').addEventListener('click', () => setTips(!settings.tips));
+let shiftAlone = false;
+document.addEventListener('keydown', ev => { shiftAlone = ev.code === 'ShiftLeft' && !ev.target.closest?.('input, textarea, select'); });
+document.addEventListener('pointerdown', () => { shiftAlone = false; });
+document.addEventListener('keyup', ev => { if (ev.code === 'ShiftLeft' && shiftAlone) setTips(!settings.tips); shiftAlone = false; });
 
 // ---- lines of the current market / deviation / tolerance -----------------------------------------------------
 const tolIn = $('tol'), tolOut = $('tol-out'), asofOut = $('asof-out');
@@ -538,6 +546,70 @@ async function randomScissor() {
   setAsOf(day, settings.signalView);
 }
 $('asof-scissor').addEventListener('click', randomScissor);
+// show all kinds of figures a found day consists of, in every size
+function showFigs(groups) { settings.figs = { groups: [...new Set([...settings.figs.groups, ...groups])], levels: [0, 1, 2], line: false }; persist(); figButtons(); }
+const rangeDays = () => { let a = bars.findIndex(b => b.d >= RANGE.from), z = bars.findLastIndex(b => b.d <= RANGE.to); if (a < 0 || z < a) { a = 0; z = N - 1; } return [Math.max(a, 30), z]; };
+const searching = async text => { asofOut.textContent = text; await new Promise(r => setTimeout(r, 0)); };
+function pinOnly(keys) {
+  pinned.clear(); pendingPins.clear(); $('pin-clear').hidden = true; keys.forEach(k => pendingPins.add(k));
+  if (keys.length) { for (const c of ['s', 'q', '1', '5']) sel.l.add(c); sel.s.add('u'); sel.s.add('l'); syncChips(); }
+}
+// days with several kinds of signals in one direction; searched once per market, line set and rules
+let denseMemo = { raw: null };
+async function randomDense() {
+  if (!curSet) await loadLines();
+  if (!curRaw?.length) return;
+  const key = `${sel.ratio}|${settings.near}|${cotLb}`, raw = curRaw;
+  if (denseMemo.raw !== raw || denseMemo.key !== key) {
+    await searching('Tage mit vielen Signalen werden gesucht …');
+    const [from, to] = rangeDays(), kinds = { Trendlinie: new Map(), Schere: new Map(), '1-2-3': new Map(), Figur: new Map(), Kerze: new Map(), COT: new Map() };
+    const add = (k, d, g) => { const m = kinds[k]; m.has(d) ? m.get(d).push(g) : m.set(d, [g]); };
+    const lines = signalDays(curSet, { bars, tick: TICK, ratio: sel.ratio, near: settings.near, space: curSpace, ...RANGE });
+    for (const [d, l] of lines) l.forEach(x => add('Trendlinie', d, x.up ? 1 : -1));
+    const sc = scissorDays(raw, { bars, ratio: sel.ratio, minLength: MIN_LEN, horizon: 20, ...RANGE });
+    for (const d of sc.keys()) { add('Schere', d, 1); add('Schere', d, -1); }
+    for (let d = from; d <= to; d++) for (const x of figures.all(d)) if (!x.open && x.group !== 'spannen') add(x.group === '123' ? '1-2-3' : x.group === 'figuren' ? 'Figur' : 'Kerze', d, x.dir === 'long' ? 1 : -1);
+    cot.forEach(c => add('COT', c.pub, Math.sign(c.n)));
+    let days = denseDays(kinds, { from, to, min: 4 });
+    if (days.size < 5) days = denseDays(kinds, { from, to, min: 3 });
+    denseMemo = { raw, key, days, lines, sc };
+  }
+  const day = pickSignal(denseMemo.days, Math.random);
+  if (day === null) { asofOut.textContent = 'Kein solcher Tag 2015–2025 bei dieser Einstellung.'; return; }
+  const { dir, kinds } = denseMemo.days.get(day), keys = [];
+  for (let d = day; d > day - 5; d--) {
+    if (kinds.includes('Trendlinie')) (denseMemo.lines.get(d) ?? []).filter(x => x.up === dir > 0).forEach(x => keys.push(x.key));
+    if (kinds.includes('Schere')) (denseMemo.sc.get(d) ?? []).slice(0, 1).forEach(x => keys.push(x.up, x.down));
+  }
+  pinOnly(keys);
+  showFigs(['123', 'figuren', ...(kinds.includes('Kerze') ? ['kerzen'] : [])]);
+  signalInfo = { day, text: `${dir > 0 ? '▲ long' : '▼ short'}, ${kinds.length} Arten: ${kinds.join(', ')}` };
+  hideFuture();
+  setAsOf(day, settings.signalView);
+}
+$('asof-dense').addEventListener('click', randomDense);
+// a chart figure of any size with a swapline beyond its trigger
+let figMemo = { raw: null };
+async function randomFigLine() {
+  if (!curSet) await loadLines();
+  if (!curRaw?.length) return;
+  const raw = curRaw;
+  if (figMemo.raw !== raw || figMemo.ratio !== sel.ratio) {
+    await searching('Figuren mit Linie werden gesucht …');
+    const [from, to] = rangeDays(), days = new Map(), signalLines = raw.filter(l => l.s + l.d === 'uf' || l.s + l.d === 'lr');
+    for (let d = from; d <= to; d++) for (const x of figures.all(d)) if (x.group === 'figuren' && !days.has(d)) { const b = figures.baseLine(signalLines, x, sel.ratio); if (b) days.set(d, { x, b }); }
+    figMemo = { raw, ratio: sel.ratio, days };
+  }
+  const day = pickSignal(figMemo.days, Math.random);
+  if (day === null) { asofOut.textContent = 'Keine Figur mit Linie 2015–2025 bei dieser Einstellung.'; return; }
+  const { x, b } = figMemo.days.get(day), size = x.from < day ? day - x.from : 0;
+  pinOnly([lineKeyOf(b.line)]);
+  showFigs(['figuren']);
+  signalInfo = { day, text: `${x.dir === 'long' ? '▲' : '▼'} ${x.name}, Linie ${x.dir === 'long' ? 'darüber' : 'darunter'} bei ${num(priceAt(b.line, day))}` };
+  hideFuture();
+  setAsOf(day, [Math.max(settings.signalView[0], Math.round(size * 1.5)), settings.signalView[1]]);
+}
+$('asof-figline').addEventListener('click', randomFigLine);
 $('asof-prev').addEventListener('click', () => stepAsOf(-1));
 $('asof-next').addEventListener('click', () => stepAsOf(1));
 $('asof-rand').addEventListener('click', () => {

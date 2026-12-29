@@ -161,6 +161,8 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <button class="chip" id="asof-rand" title="Zufälliger Stichtag 2015–2025">Zufallsdatum</button>
         <button class="chip" id="asof-signal" title="Zufälliger Tag 2015–2025, an dem der Kurs in die Nähe einer starken Linie kommt (fallender Widerstand oder steigende Unterstützung, mindestens 3 Monate alt; Nähe = halbe durchschnittliche Tagesspanne); aktuelle Toleranz, Deviation und min_ratio">Zufallsdatum mit Signal</button>
         <button class="chip" id="asof-scissor" title="Zufälliger Tag 2015–2025 mit einer Schere: fallender Widerstand über und steigende Unterstützung unter dem Kurs, beide mindestens 20 Handelstage lang und ungebrochen, sie treffen sich in den nächsten 20 Handelstagen; aktuelle Toleranz, Linienart und min_ratio">Zufallsdatum mit Scherensignal</button>
+        <button class="chip" id="asof-dense" title="Zufälliger Tag 2015–2025, an dem in den letzten 5 Kerzen mindestens 4 verschiedene Arten von Signalen in dieselbe Richtung zeigen: Trendlinie, Schere, 1-2-3, Chartfigur, Kerzenmuster, COT">Zufallsdatum mit vielen Signalen</button>
+        <button class="chip" id="asof-figline" title="Zufälliger Tag 2015–2025 mit einer Chartfigur (Schulter-Kopf-Schulter, Doppeltop, Dreieck …) in beliebiger Größe und einer Swapline darunter (long: darüber), höchstens eine Figurenhöhe entfernt. Die Linie wird markiert.">Zufallsdatum: Figur mit Linie</button>
         <button class="chip" id="asof-prev" title="Pfeil links">− 1 Tag</button>
         <button class="chip" id="asof-next" title="Pfeil rechts">+ 1 Tag</button>
         <button class="chip" id="asof-off">aus</button>
@@ -168,6 +170,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
       <div class="chips">
         <button class="chip" id="asof-future" aria-pressed="false">Kurs danach zeigen</button>
         <button class="chip" id="pin-mode" aria-pressed="false">Markieren</button>
+        <button class="chip" id="tip-on" aria-pressed="true" title="Linke Umschalttaste: Infokasten an der Maus aus und ein">Infokasten</button>
         <button class="chip" id="pin-clear" hidden>Markierungen aufheben</button>
       </div>
       <output id="asof-out" class="asof"></output>
@@ -275,7 +278,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
         Durchgezogen bis zur letzten Berührung, gestrichelt bis zum ersten Bruch (×) oder 30 Tage weiter.
         Im Stichtag-Modus erscheinen nur Linien, die an diesem Tag bekannt und ungebrochen sind.
         Gepunktete senkrechte Linien markieren den Wechsel auf den nächsten Kontrakt (Rollen), oben steht der neue Kontrakt.</p>
-      <p>Mausrad zoomt, Ziehen verschiebt (waagerecht und senkrecht), Doppelklick zeigt wieder alles, Pfeiltasten verschieben den Stichtag.
+      <p>Mausrad zoomt, Ziehen verschiebt (waagerecht und senkrecht), Doppelklick zeigt wieder alles, Pfeiltasten verschieben den Stichtag, die linke Umschalttaste schaltet den Infokasten an der Maus aus und ein.
         Mit „Markieren“ an hebt ein Klick auf eine Linie oder Tabellenzeile sie hervor, ein zweiter Klick nimmt die Markierung zurück.</p>
     </details>
   </aside>
