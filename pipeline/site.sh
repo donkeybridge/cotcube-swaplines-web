@@ -4,7 +4,7 @@
 # Builds ZIEL/v-<time>, checks it, then turns the link ZIEL/current; the version before stays for going back.
 set -eu
 Z=${1:-/usr/local/www/swaplines}; R=$(cd "$(dirname "$0")/.." && pwd)
-PUB=${PUB:-$HOME/sw3/all_v4/pub}; EV=${EV:-$HOME/swapdata/events/pub/events.json}; COT=${COT:-$HOME/swapdata/cot/pub/cot_net.json}
+PUB=${PUB:-$HOME/swapdata/build/cur/all/pub}; EV=${EV:-$HOME/swapdata/events/pub/events.json}; COT=${COT:-$HOME/swapdata/cot/pub/cot_net.json}
 V=v-$(date +%Y%m%d-%H%M%S); N=$Z/$V
 trap 'rm -rf "$N"' EXIT
 mkdir -p "$N/v3" "$N/uat/core"
