@@ -63,7 +63,8 @@ def save(path, data):
 def releases(html):
     """[(Zeitpunkt, [Pfade])] aus einer Seite der Archivliste, nur die Tabelle."""
     out = []
-    for row in re.findall(r'<tr>(.*?)</tr>', html, re.S):
+    liste = html.partition('<tbody>')[2].partition('</tbody>')[0]   # weiter unten steht auf jeder Seite der neueste Bericht
+    for row in re.findall(r'<tr>(.*?)</tr>', liste, re.S):
         t = re.search(r'views-field-release-date"><time datetime="([^"]+)"', row)
         files = re.findall(r'href="(/sites/default/release-files/[\w./-]+)"', row)
         if t and files:
