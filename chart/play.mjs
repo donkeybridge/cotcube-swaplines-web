@@ -9,7 +9,10 @@ export const PLAY_DEFAULT = { mode: 'four', pick: 0, strats: STRATS };
 export const MODES = [['one', '1 Strategie'], ['four', '4 Strategien'], ['markets', '4 Märkte']];
 const MAX = 4, ALL = new Set(['5', '1', 'q', 's']), RUN_MS = 350, LIMIT = 750;
 export function cleanPlay(p) {
-  const strats = STRATS.map((d, k) => cleanStrat(Array.isArray(p?.strats) && p.strats[k] ? p.strats[k] : d));
+  const strats = STRATS.map((d, k) => {
+    const s = Array.isArray(p?.strats) && p.strats[k] ? p.strats[k] : d;
+    return cleanStrat(s.name === 'Ausbruch, fester Stop, 2 R' && s.stop?.id === 'kerzen' ? { ...s, name: d.name, stop: d.stop } : s); // stored before the default changed
+  });
   return { mode: MODES.some(([m]) => m === p?.mode) ? p.mode : 'four', pick: [0, 1, 2, 3].includes(p?.pick) ? p.pick : 0, strats };
 }
 

@@ -95,7 +95,7 @@ Ordereingabe und Stop in verschiedenen Modi; danach zurück an dieselbe Stelle. 
 Mehrere Strategien zugleich in eigenen Fenstern; Favoriten auf Knopfdruck starten („4 Favoriten long“).
 Entscheidung: „4 Favoriten“ gibt es in beiden Bedeutungen, umschaltbar: vier Strategien auf demselben Markt und Tag, oder
 eine Strategie auf den ersten vier Lieblingsmärkten am selben Tag.
-Umgesetzt (`chart/play.mjs`, `uat/core/play.mjs`): fünf Einstiege, fünf Stops, Ziel in R; Eingriff von Hand (Stop setzen,
+Umgesetzt (`chart/play.mjs`, `uat/core/play.mjs`): fünf Einstiege, sechs Stops (auch hinter Punkt 3 eines 1-2-3), Ziel in R; Eingriff von Hand (Stop setzen,
 schließen). Offen: freie Ordereingabe im Fenster, Teilverkäufe.
 
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)

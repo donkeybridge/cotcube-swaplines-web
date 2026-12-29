@@ -63,6 +63,16 @@ function contextOf(pre, i, g, tick) {
     piv: (level, n) => { const t = pre.turns[level], x = t.out[t.count[i] - 1 - n]; return x ? { k: i - x.i, p: g * x.p, hi: g > 0 ? x.hi : !x.hi, fresh: x.at === i, since: i - x.at } : undefined; } };
 }
 
+// points 1, 2, 3 as they stand on the evening of day i: the last high known (2), the low before it (1) and the lowest price
+// since (3), prices of the long side (short: upside down). null when 3 is not above 1.
+export function oneTwoThreeAt(pre, i, long, level = 0) {
+  const g = long ? 1 : -1, c = contextOf(pre, i, g, 0), n = c.piv(level, 0)?.hi ? 0 : 1, two = c.piv(level, n), one = c.piv(level, n + 1);
+  if (!two || !one || !two.k) return null;
+  let k3 = 0; for (let k = 0; k < two.k; k++) if (c.bar(k).l < c.bar(k3).l) k3 = k;
+  const p3 = c.bar(k3).l;
+  return p3 > one.p && p3 < two.p ? [[i - one.k, g * one.p], [i - two.k, g * two.p], [i - k3, g * p3]] : null;
+}
+
 const cleanSpecs = specs => (specs ?? rulesFor('signal').map(r => ({ id: r.id }))).map(s => ruleSpec('signal', s));
 // all signals of day i: [{ id, name, short, group, dir, day, from, trigger, invalid, points: [[bar index, price]], level }]
 export function signalsAt(pre, i, { tick = 0, specs = null } = {}) {

@@ -12,6 +12,7 @@ import { apply, emptyState, equity } from './state.mjs';
 import { candle, DEFAULT_PARAMS } from './session.mjs';
 import { validate, linePriceFor, linePrice, entryClosed } from './orders.mjs';
 import { trades } from './trades.mjs';
+import { prepare, oneTwoThreeAt } from './patterns.mjs';
 
 const ticks = (value, label = 'Abstand in Ticks') => ({ label, value, min: 0, step: 1 });
 const n = (label, value) => ({ label, value, min: 1, step: 1 });
@@ -32,6 +33,8 @@ addRule('pstop', 'stab', { label: 'Stab für Stab nachziehen', trail: true, para
   fn: (c, p) => stopFrom({ ...STOP_DEFAULT, ticks: p.ticks }, c.bars, c.day, c.long ? 'long' : 'short', c.tick) });
 addRule('pstop', 'kerzen', { label: 'fest: Tief/Hoch der letzten Kerzen', params: { n: n('Kerzen', 10), ticks: ticks(1) },
   fn: (c, p) => extreme(c, p.n, c.long) - dir(c) * p.ticks * c.tick });
+addRule('pstop', '123', { label: '1-2-3: hinter Punkt 3', none: 'kein 1-2-3', params: { groesse: { label: 'Schwünge (0 klein, 1 mittel, 2 groß)', value: 0, min: 0, step: 1 }, ticks: ticks(1) },
+  fn: (c, p) => { const x = c.points(Math.min(2, Math.round(p.groesse))); return x && x[2][1] - dir(c) * p.ticks * c.tick; } });
 addRule('pstop', 'atr', { label: 'fest: ATR-Abstand', params: { x: x(2) }, fn: (c, p) => c.entry - dir(c) * p.x * c.atr });
 addRule('pstop', 'zug', { label: 'ATR-Abstand nachziehen', trail: true, params: { x: x(3) }, fn: (c, p) => (c.best ?? c.entry) - dir(c) * p.x * c.atr });
 addRule('pstop', 'linie', { label: 'an der Swapline entlang', trail: true, params: { x: x(0.25, 'Abstand mal ATR') },
@@ -40,7 +43,7 @@ addRule('pstop', 'linie', { label: 'an der Swapline entlang', trail: true, param
 export const STRATS = [
   { name: 'Linienbruch, Stab für Stab', entry: { id: 'linie' }, stop: { id: 'stab' }, target: 0 },
   { name: 'Linienbruch, 3 ATR nachgezogen', entry: { id: 'linie' }, stop: { id: 'zug' }, target: 0 },
-  { name: 'Ausbruch, fester Stop, 2 R', entry: { id: 'ausbruch' }, stop: { id: 'kerzen' }, target: 2 },
+  { name: 'Ausbruch, 1-2-3, 2 R', entry: { id: 'ausbruch' }, stop: { id: '123' }, target: 2 },
   { name: 'Rücksetzer, 2 ATR, 2 R', entry: { id: 'ruecksetzer' }, stop: { id: 'atr' }, target: 2 },
 ].map(cleanStrat);
 // stored strategies: unknown rules and wrong numbers fall back to defaults
@@ -50,6 +53,7 @@ export function cleanStrat(s) {
     target: Number.isFinite(s?.target) && s.target > 0 ? s.target : 0, days: Number.isInteger(s?.days) && s.days > 0 ? s.days : 10, roll: s?.roll !== false };
 }
 
+const preps = new WeakMap(), prep = bars => { if (!preps.has(bars)) preps.set(bars, prepare(bars)); return preps.get(bars); };
 function atr(bars, i, len = 20) {
   let sum = 0, k = 0;
   for (let j = Math.max(1, i - len + 1); j <= i; j++, k++) sum += Math.max(bars[j].h, bars[j - 1].c) - Math.min(bars[j].l, bars[j - 1].c);
@@ -69,7 +73,7 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
   let best = null;
   const ctx = (entry = null) => {
     const d = today(), l = linesAt(d), pick = first && d === day ? first : null;
-    return { bars, day: d, bar: k => k >= 0 ? bars[d - k] : undefined, long, tick, atr: atr(bars, d), entry, best,
+    return { bars, day: d, bar: k => k >= 0 ? bars[d - k] : undefined, long, tick, atr: atr(bars, d), entry, best, points: level => oneTwoThreeAt(prep(bars), d, long, level),
       ahead: pick && (pick.s === 'u') === long ? pick : long ? l.up : l.down, behind: pick && (pick.s === 'u') !== long ? pick : long ? l.down : l.up };
   };
   const slim = l => ({ p: l.p, m: l.m, e: l.e, log: !!l.log });
@@ -87,7 +91,7 @@ export function createPlay({ market, bars, rolls, day, side, strat, linesAt = ()
     const order = { ...o, id: 'e', market: sym, side: long ? 'buy' : 'sell', role: 'entry', qty: 1, validity: { days: st.days }, placedDay: day, expires: day + st.days };
     if (order.type === 'line') order.price = linePriceFor(order, day, tick);
     const ref = order.price ?? bars[day].c, px = ruleOf('pstop', st.stop.id).fn({ ...c, entry: ref }, st.stop);
-    if (px == null) return fail(`keine ${long ? 'steigende Linie unter' : 'fallende Linie über'} dem Kurs für den Stop`);
+    if (px == null) return fail(ruleOf('pstop', st.stop.id).none ?? `keine ${long ? 'steigende Linie unter' : 'fallende Linie über'} dem Kurs für den Stop`);
     if (!((ref - px) * sg >= tick * 0.999)) return fail(`der Stop läge nicht ${long ? 'unter' : 'über'} dem Einstieg`);
     order.protect = px;
     try { validate(order, s); } catch (e) { return fail(e.message); }

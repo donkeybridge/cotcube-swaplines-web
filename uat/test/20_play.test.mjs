@@ -42,6 +42,14 @@ describe('Durchspielen', () => {
       assert.ok(px.length > 3 && px.every((p, k) => !k || p >= px[k - 1]), id); assert.equal(r.exit.why, 'Stop'); assert.ok(r.exit.price > r.entry.price, id);
     }
   });
+  it('1-2-3: Stop hinter Punkt 3 und fest; ohne 1-2-3 kein Einstieg; short gespiegelt', async () => {
+    const zig = [990, 980, 970, 980, 990, 1000, 1010, 1000, 990, 985, 990, 995], run = async (path, side) => {
+      const r = createPlay({ ...data([...path, ...Array.from({ length: 20 }, (_, k) => path.at(-1) + (side === 'long' ? 4 : -4) * (k + 1))]), day: 59 + path.length, side, strat: strat({ stop: { id: '123' } }) });
+      await r.begin(); return go(r); };
+    const r = await run(zig, 'long'); near(r.entry.stop, 983 - 0.1); assert.equal(new Set(r.stops.map(x => x[1])).size, 1);
+    near((await run(zig.map(c => 2000 - c), 'short')).entry.stop, 1017.1);
+    assert.equal((await play(data(up), { stop: { id: '123' } })).note, 'kein 1-2-3');
+  });
   it('fester Stop bleibt stehen', async () => { const r = await go(await play(data(up), { stop: { id: 'kerzen' } })); assert.equal(new Set(r.stops.map(x => x[1])).size, 1); assert.equal(r.status, 'Daten zu Ende'); });
   it('Ausbruch: wartet, füllt am Preis; nicht erreicht läuft ab', async () => {
     const r = await go(await play(data([1000, 1000, 1010, 1012]), { entry: { id: 'ausbruch' } })); near(r.entry.price, 1010); assert.equal(r.entry.day, 62); // gap: filled at the open
