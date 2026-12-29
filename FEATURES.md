@@ -4,6 +4,11 @@ Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge obe
 
 ## UAT
 
+### Buchhaltung in R nach Van Tharp (Phase 7, 2026-12-29)
+Entschieden: Einstieg nur mit Stop (sonst gesperrt). 1 R = (Einstieg − Stop) × Kontrakte × Multiplikator in echten $.
+Positionsgröße: das Ticket rechnet die Kontraktzahl für 1 % Kontorisiko vor (Schritte 0,01), Abweichung erlaubt und
+protokolliert. Offen: was ein Trade ist (flach bis flach?), Kennzahlen, Live-Kriterium (User: SQN über 2).
+
 ### Positionen bewusst rollen (2026-12-28)
 Orders enden schon mit ihrem Kontrakt (umgesetzt). Positionen sollen ebenso bewusst gerollt werden, statt mit der
 durchlaufenden Kursreihe stillschweigend mitzulaufen:
