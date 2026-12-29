@@ -108,7 +108,7 @@ def wasde(ziel, seiten, ab):
 def nass(ziel, waren, dekaden, ab):
     os.makedirs(ziel, exist_ok=True)
     key = next(z.split('=', 1)[1].strip() for z in open(CONF + 'keys') if z.startswith('NASS='))
-    heute = time.gmtime().tm_year
+    heute = time.gmtime().tm_year + 1     # Folgejahr: Aussaat Winterweizen, geplante Würfe
 
     def ask(was, ware, jahre=(), **q):
         # year__LE wird von der Schnittstelle ignoriert (geprüft 29.12.2026), deshalb die Jahre einzeln aufzählen
