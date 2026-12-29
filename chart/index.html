@@ -135,6 +135,24 @@ canvas.uat-cv.marking { cursor: crosshair; }
 /* account screen: the chart takes the rest of the window, so market buttons and the whole chart fit without scrolling */
 .uat-compact .uat-cv { height: clamp(320px, calc(100vh - 250px), 1100px); }
 .uat-log { margin: 8px 0 0; padding-left: 20px; font: 12px/1.6 var(--mono); color: var(--ink-2); }
+.play { position: fixed; inset: 0; z-index: 20; overflow: auto; background: var(--bg); display: grid; gap: 10px; align-content: start; outline: none;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px calc(env(safe-area-inset-bottom, 0px) + 24px); }
+.play-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .play-top h2 { margin: 0 12px 0 0; font-size: 18px; } .play .chip.primary { justify-self: auto; }
+.play-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .play-grid:not(.single) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1300px) { .play-grid:not(.single) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.play-grid.four:not(.single) { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(420px, 34%)), 1fr)); }
+.play-grid.single { grid-template-columns: minmax(0, 1fr); }
+.play-win { background: var(--surface); border: 1px solid var(--grid); border-radius: 6px; padding: 8px 10px; display: grid; gap: 6px; align-content: start; min-width: 0; } .play-win[hidden] { display: none; }
+.play-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.play-r { font: 500 16px var(--mono); font-variant-numeric: tabular-nums; } .play-r.bull { color: var(--bull); } .play-r.bear { color: var(--bear); }
+.play-foot { font: 12px/1.4 var(--mono); color: var(--ink-2); min-height: 1.4em; }
+.play-acts { display: flex; flex-wrap: wrap; gap: 6px; } .play-acts[hidden] { display: none; }
+canvas.play-cv { height: clamp(200px, calc(50vh - 150px), 420px); cursor: zoom-in; } .single canvas.play-cv { height: clamp(280px, calc(100vh - 330px), 900px); }
+.play-what { text-transform: none; letter-spacing: 0; color: var(--ink-2); }
+.play-edit { display: grid; gap: 6px; margin-top: 8px; } .play-edit > div { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.play-edit input[type=number] { width: 5em; } .play-edit input[type=text] { width: 20em; max-width: 100%; }
+.play-edit input:not([type=checkbox]) { font: 12px var(--mono); padding: 4px 6px; border: 1px solid var(--grid); border-radius: 4px; background: var(--surface); color: var(--ink); }
 #uat-root .wrap { max-width: 1280px; }
 #uat-root .panel { display: grid; gap: 8px; grid-area: auto; position: static; max-height: none; overflow: visible; }
 #uat-root h2 { margin: 0; }
@@ -164,6 +182,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <button class="chip" id="asof-scissor" title="Zufälliger Tag 2015–2025 mit einer Schere: fallender Widerstand über und steigende Unterstützung unter dem Kurs, beide mindestens 20 Handelstage lang und ungebrochen, sie treffen sich in den nächsten 20 Handelstagen; aktuelle Toleranz, Linienart und min_ratio">Zufallsdatum mit Scherensignal</button>
         <button class="chip" id="asof-dense" title="Zufälliger Tag 2015–2025, an dem in den letzten 5 Kerzen mindestens 4 verschiedene Arten von Signalen in dieselbe Richtung zeigen: Trendlinie, Schere, 1-2-3, Chartfigur, Kerzenmuster, COT">Zufallsdatum mit vielen Signalen</button>
         <button class="chip" id="asof-figline" title="Zufälliger Tag 2015–2025, der Abend vor dem Bruch einer Swapline, unter (short) oder über (long) der in den letzten 20 Tagen eine Chartfigur entstanden ist (Schulter-Kopf-Schulter, Doppeltop, Dreieck …, jede Größe). Die Linie wird markiert.">Zufallsdatum: Figur mit Linie</button>
+        <button class="chip" id="asof-storm" title="Zufälliger Tag seit 2001 mit einem Hurrikan-Signal: Orangensaft long bei der ersten Warnung für Florida, Erdgas long nach 2 Tagen und Rohöl short nach 1 Tag ohne neue Warnung für den Golf. Wechselt den Markt.">Zufallsdatum: Hurrikan</button>
         <button class="chip" id="asof-prev" title="Pfeil links">− 1 Tag</button>
         <button class="chip" id="asof-next" title="Pfeil rechts">+ 1 Tag</button>
         <button class="chip" id="asof-off">aus</button>
@@ -175,6 +194,13 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <button class="chip" id="pin-clear" hidden>Markierungen aufheben</button>
       </div>
       <output id="asof-out" class="asof"></output>
+    </div>
+
+    <div class="pgroup" role="group" aria-label="Durchspielen" title="Einen Trade ab dem Stichtag Kerze für Kerze durchspielen, mit einer oder mehreren Strategien aus Einstieg und Stop. 4 Märkte: die ersten vier Märkte mit Stern, gleicher Tag. Eine markierte Linie wird als Einstiegslinie genommen.">
+      <span class="plabel">Durchspielen</span>
+      <div class="chips" id="play-modes"></div>
+      <div class="chips" id="play-go"></div>
+      <output id="play-note" class="asof"></output>
     </div>
 
     <div class="pgroup" role="group" aria-label="Länge">

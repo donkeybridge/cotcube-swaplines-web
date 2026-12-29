@@ -25,4 +25,7 @@ while [ "$y" -le "$LAST" ]; do
   echo "$y fertig: $(ls "$OUT/$y" | wc -l | tr -d ' ') Dateien" | tee -a "$OUT/status"
   y=$((y + 1))
 done
+# the official forecasts alone, for build_events.py (the decks hold gigabytes of model runs)
+mkdir -p "$OUT/ofcl"
+for f in "$OUT"/[12]*/aal*.dat.gz; do zcat < "$f" | grep -a ', OFCL,' > "$OUT/ofcl/$(basename "$f" .dat.gz).txt" || true; done
 echo "ALLES FERTIG" | tee -a "$OUT/status"

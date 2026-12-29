@@ -16,7 +16,8 @@
 //   bar(k) candle { o, h, l, c } or undefined, side 'long' | 'short', tick, range (20 days up to today)
 //   The caller only ever moves the stop towards the price.
 // signal: chart figures, see patterns.mjs. Extra fields of a rule (group, names …) are kept as they are.
-const REG = { break: new Map(), stop: new Map(), signal: new Map() };
+// entry / pstop: entries and stops of the strategies played through in the chart, see play.mjs.
+const REG = { break: new Map(), stop: new Map(), signal: new Map(), entry: new Map(), pstop: new Map() };
 
 export function addRule(kind, id, { label, params = {}, fn, ...more }) {
   if (!REG[kind]) throw new Error(`unbekannte Regelart ${kind}`);
@@ -25,7 +26,7 @@ export function addRule(kind, id, { label, params = {}, fn, ...more }) {
   REG[kind].set(id, { ...more, id, label: label ?? id, params, fn });
 }
 export const rulesFor = kind => [...REG[kind].values()];
-const ruleOf = (kind, id) => { const r = REG[kind].get(id); if (!r) throw new Error(`Regel ${id} ist hier nicht bekannt`); return r; };
+export const ruleOf = (kind, id) => { const r = REG[kind].get(id); if (!r) throw new Error(`Regel ${id} ist hier nicht bekannt`); return r; };
 // complete spec: only the rule's own parameters, missing or wrong ones take the default, values below min are raised
 export function ruleSpec(kind, spec) {
   const r = ruleOf(kind, spec?.id), out = { id: r.id };

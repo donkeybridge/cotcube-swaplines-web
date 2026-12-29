@@ -47,3 +47,9 @@ oder eingefügtes Ereignis bricht die Kette ab dieser Stelle.
 Migrationen: für jede ältere Schema-Version liegt unter `test/fixtures/log_v<N>.json` ein eingechecktes Beispielprotokoll
 mit von Hand nachgerechnetem Kontostand. Jede neue Fassung muss alle laden, prüfen und zum selben Ergebnis kommen.
 `test/make_fixtures.mjs` schreibt sie einmalig, danach werden sie nicht mehr neu erzeugt.
+
+## Durchspielen im Chart
+
+`core/play.mjs`: eine Strategie (Einstieg + Stop + Ziel) auf einem Markt ab einem Tag, ohne Speicherung. Einstiege und Stops sind
+Regeln der Arten `entry` und `pstop` (`addRule`). Jede Kerze läuft durch `candle()` aus `core/session.mjs`, dieselbe Funktion wie im
+UAT-Konto. Unterschied zum Konto: gerollt wird von selbst (abschaltbar), das Ziel geht dabei mit.

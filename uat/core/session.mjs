@@ -86,6 +86,34 @@ export async function startSession({ id, markets, rng, now, startCapital, rulese
   return ev;
 }
 
+// the next candle of one market: what the pause, the orders, the exits and the contract end do with it, in this order.
+// get() = current state, add(type, data) appends an event and applies it. Returns the candle, null at the end of the
+// data. Also drives the trades played through in the chart (play.mjs), so both always follow the same rules.
+export async function candle(get, add, market, { bars, rolls }) {
+  const s = get(), fee = s.params?.fee ?? DEFAULT_PARAMS.fee, all = async list => { for (const x of list) await add(x.type, x.data); };
+  const day = s.legs[market].day, { i, skipped } = advanceHistoric(bars, day, 1);
+  if (i === day) return null;
+  if (skipped.length) {
+    for (const o of Object.values(s.orders)) if (o.market === market && o.role === 'entry') await add('order.autocancel', { id: o.id, reason: 'Spielpause' });
+    await add('pause.skip', { market, from: skipped[0], to: skipped.at(-1) });
+  }
+  const b = { ...bars[i], f: factorOn(rolls, bars[i].d) };
+  // entries placed before this rule existed must not fill in the last candles of a contract either
+  await all(entriesEnd(get(), market, bars, rolls));
+  // standing orders of this market against the new bar, then the candle, then expiry and line orders
+  const hits = processBar(get(), market, b, { fee });
+  await all(hits);
+  if (hits.some(x => x.type === 'fill')) await all(exitsWhenFlat(get(), market));
+  await add('day.settle', { market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: b.f } });
+  await all(afterBar(get(), market, i));
+  await all(entriesEnd(get(), market, bars, rolls));
+  // automatic exit: stop to the last bar (switched on by the player, or in the last candles of the contract)
+  await all(autoExitSteps(get(), market, bars, rolls));
+  // last candle of the contract: whatever still stands ends with it (positions and orders are rolled consciously)
+  if (rollBetween(bars, rolls, i, advanceHistoric(bars, i, 1).i)) await all(contractEnds(get(), market, b, { fee }));
+  return b;
+}
+
 // append everything real time has brought since the last call. Per passed 22:30 and market: one day.settle (before
 // that market's pause: order.autocancel for its standing entry orders, then pause.skip). Then the margin rules: a
 // margin call from the previous close is settled at today's open (deadline: liquidate if still below maintenance,
@@ -104,28 +132,8 @@ export async function sync(events, { markets, now }) {
   for (let k = done; k < times.length; k++) {
     const ts = times[k].toISOString(), pending = s.marginCall, opens = {}, factors = {};
     for (const l of legs) {
-      const bars = markets[l.market].bars, leg = s.legs[l.market], { i, skipped } = advanceHistoric(bars, leg.day, 1);
-      if (i === leg.day) continue; // end of data for this market
-      if (skipped.length) {
-        for (const o of Object.values(s.orders)) if (o.market === l.market && o.role === 'entry') await add(ts, 'order.autocancel', { id: o.id, reason: 'Spielpause' });
-        await add(ts, 'pause.skip', { market: l.market, from: skipped[0], to: skipped.at(-1) });
-      }
-      const b = { ...bars[i], f: factorOn(markets[l.market].rolls, bars[i].d) };
-      opens[l.market] = b.o; factors[l.market] = b.f;
-      // entries placed before this rule existed must not fill in the last candles of a contract either
-      for (const x of entriesEnd(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
-      // standing orders of this market against the new bar, then the candle, then expiry and line orders
-      const hits = processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee });
-      for (const x of hits) await add(ts, x.type, x.data);
-      if (hits.some(x => x.type === 'fill')) for (const x of exitsWhenFlat(s, l.market)) await add(ts, x.type, x.data);
-      await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: b.f } });
-      for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
-      for (const x of entriesEnd(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
-      // automatic exit: stop to the last bar (switched on by the player, or in the last candles of the contract)
-      for (const x of autoExitSteps(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
-      // last candle of the contract: whatever still stands ends with it (positions and orders are rolled consciously)
-      const n = advanceHistoric(bars, i, 1).i;
-      if (rollBetween(bars, markets[l.market].rolls, i, n)) for (const x of contractEnds(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
+      const c = await candle(() => s, (type, data) => add(ts, type, data), l.market, markets[l.market]);
+      if (c) { opens[l.market] = c.o; factors[l.market] = c.f; }
     }
     if (pending) {
       const short = equity(s, opens) < margin(s, opens).maintenance;

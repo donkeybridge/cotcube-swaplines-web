@@ -20,3 +20,8 @@ Tickgrößen-Korrekturen gegenüber `symbols.csv`: SB 0,01, KC 0,05, CT 0,01, J6
 | fetch_usda.py | WASDE-Archiv und NASS Quick Stats ab 2000 über einen Rechner in den USA nach ~/swapdata/events/usda |
 | fetch_termine.py | Fed-Sitzungen, Leitzins, EIA-Lager, Konjunkturreihen mit allen Datenständen nach ~/swapdata/events |
 | build_events.py | baut daraus `events.json` (Termine mit Werten) für Chart und UAT |
+
+WASDE 2010–2016 gibt es im Archiv nur als PDF. `build_events.py` liest dafür Textfassungen aus `usda/wasde_pdftext/`, einmalig
+erzeugt am 2026-12-29 mit `pdftotext -layout` (graphics/poppler-utils, danach wieder entfernt). Gegenprobe: Der Vormonatswert
+jedes Berichts stimmt mit dem Bericht davor überein (322 Berichte ab 2000). Mitteilungen ohne Tabellen und unveränderte
+Neuausgaben werden ausgelassen; 28.10.2008 ist eine außerplanmäßige Korrektur.

@@ -67,8 +67,12 @@ und `pipeline/build_events.py`. Drin: Arbeitsmarkt, CPI, Fed, BIP, PPI, Einzelha
 Michigan, Baubeginne, langlebige Güter, WASDE (US-Endbestände), EIA Öl und Gas. Chart: Marken an der Zeitachse, Werte im
 Infokasten. UAT: Banner „morgen / in N Handelstagen“, Ergebnis mit der Kerze, Hinweis im Ticket bei Stufe 3 (sperrt nicht).
 Überraschende Zinsschritte (7 seit 2000) werden nicht angekündigt. Bewusst ohne Farbe: Erwartungen der Analysten fehlen.
-Offen: übrige USDA-Berichte (Bestände, Aussaat, Hogs & Pigs, Cattle on Feed, Crop Progress; Termine aus dem ESMIS-Archiv),
-Hurrikane, Erstanträge vor 2009, Gasspeicher vor 2010, Termine nach dem letzten Kurs (für live), andere Notenbanken.
+**Zweiter Teil (2026-12-29):** WASDE ab 2000; Getreidebestände, Anbaupläne, Anbauflächen, Ernteschätzung (Stufe 3), Crop
+Progress (Stufe 2), Hogs & Pigs, Cattle on Feed (Stufe 3 für HE bzw. LE/GF). Tage aus dem ESMIS-Archiv. Wie damals
+veröffentlicht: WASDE, Pläne, Flächen, Ernteschätzung; heutiger Stand (NASS): Bestände, Hogs, Cattle (Abweichung Hogs seit 2018
+höchstens gut 3 %). Hurrikane: amtliche NHC-Prognosen bis 72 Stunden für Golf (CL HO RB NG) und Florida (OJ), Meldung bei
+erstmals erwarteter Hurrikanstärke und bei Wechsel der Stufe, nie angekündigt, ohne Namen (verrieten das Jahr).
+Offen: Berichtstexte für Bestände, Hogs und Cattle als damalige Werte (braucht den US-Rechner), Erstanträge vor 2009, Gasspeicher vor 2010, Termine nach dem letzten Kurs (für live), andere Notenbanken.
 
 ### USDA-Daten vor 2000 (2026-12-29)
 
@@ -84,6 +88,16 @@ melden und als Signal/Filter auswerten wie COT.
   OJ (Florida), CT, SB, Getreide-Export über Golfhäfen.
 - weitere: Frost (KC Brasilien, OJ Florida), Dürre, OPEC-Überraschungen, Kriege, Streiks, Pandemie.
 Achtung Vorgriff: für das Spiel nur, was am Spieltag bekannt war (Advisories statt Best Track).
+
+### Durchspielen im Chart, mehrere Strategien nebeneinander (2026-12-29)
+Wunsch des Users, Bild: eine Subshell. Vom eingestellten Tag im Chart aus einen Trade Kerze für Kerze durchspielen, mit
+Ordereingabe und Stop in verschiedenen Modi; danach zurück an dieselbe Stelle. Nichts wird gespeichert, zählt nicht für live.
+Mehrere Strategien zugleich in eigenen Fenstern; Favoriten auf Knopfdruck starten („4 Favoriten long“).
+Entscheidung: „4 Favoriten“ gibt es in beiden Bedeutungen, umschaltbar: alle Strategien (inzwischen sechs) auf demselben Markt und Tag, oder
+eine Strategie auf den ersten vier Lieblingsmärkten am selben Tag.
+Long oder short wird erst im Fenster umgeschaltet; beide Seiten laufen immer mit (2 × 6).
+Umgesetzt (`chart/play.mjs`, `uat/core/play.mjs`): sechs Einstiege, sechs Stops (auch hinter Punkt 3 eines 1-2-3), Ziel in R; Eingriff von Hand (Stop setzen,
+schließen). Offen: freie Ordereingabe im Fenster, Teilverkäufe.
 
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
@@ -105,6 +119,19 @@ Offen: Gaps, Limit-Tage, schnelle Märkte, Teilausführungen.
 Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brauchbar. Offen, ob VI im UAT angeboten wird.
 
 ## Signale
+
+### Hurrikan-Signale (2026-12-29, umgesetzt)
+Pfeile „Sturm“ im Chart und im UAT, Zufallsdatum „Hurrikan“ (`stormDays` in `chart/events.mjs`). Ergebnis je Trade mit Markt-Einstieg, Stop 2 ATR,
+Ziel 2 R, Gebühren, 2001–2024; Klammer: bis 2014 / ab 2015:
+- Orangensaft long bei der ersten Florida-Warnung: +1,00 R ± 0,35, n 20 (+0,92 / +1,08)
+- Erdgas long nach 2 Tagen ohne neue Golf-Warnung: +0,42 R ± 0,33, n 24 (+0,18 / +0,71)
+- Rohöl short nach 1 Tag ohne neue Golf-Warnung: +0,42 R ± 0,31, n 25 (+0,47 / +0,36)
+Vorbehalt: wenige Trades, viele Varianten probiert, kein Test an unberührten Daten. Übrige Termine: 264 Varianten, nichts über Zufall.
+
+### Limit vor der Linie gegen Bruch (2026-12-29)
+Signaltage (starke Linie nah am Kurs), 42 Märkte ab 2001, Ziel 2 R. Stop 2 ATR: Bruch +0,05 R, Limit 0,25 / 0,5 / 1 / 2 ATR davor
++0,03 / +0,02 / −0,01 / −0,01 R. Stop 1 ATR: Limit um 0; Bruch zwischen −0,11 und +0,08 R, weil bei 18 % der Trades Einstieg und Stop in
+derselben Tageskerze liegen. Klären ließe sich das nur mit Stundenkerzen. Als Einstieg `vorlinie` im Durchspielen wählbar.
 
 ### Chartfiguren als Signal (umgesetzt 2026-12-29)
 Japanische Kerzenmuster und amerikanische Chartfiguren zählen an dem Tag als Signal, an dem sie erkennbar sind.

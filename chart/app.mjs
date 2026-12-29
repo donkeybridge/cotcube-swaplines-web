@@ -5,18 +5,19 @@ import {
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
 import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
-import { eventLayer, drawEvents, eventHtml, evChips, whenText, cleanLevel, esc } from './events.mjs';
+import { eventLayer, drawEvents, drawStorm, stormDays, STORM, eventHtml, evChips, whenText, cleanLevel, esc } from './events.mjs';
+import { openPlay, cleanPlay, MODES, PLAY_DEFAULT } from './play.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true, events: 3,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true, events: 3, play: PLAY_DEFAULT,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
 try { settings.brk = ruleSpec('break', settings.brk); } catch { settings.brk = BREAK_DEFAULT; } // e.g. a rule that no longer exists
-settings.figs = cleanFigs(settings.figs); settings.events = cleanLevel(settings.events);
+settings.figs = cleanFigs(settings.figs); settings.events = cleanLevel(settings.events); settings.play = cleanPlay(settings.play);
 const persist = () => saveSettings(storage, settings);
 
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
@@ -300,6 +301,7 @@ function draw() {
     figures.setLines(curRaw, figOpt());
     drawUpgraded(ctx, figures.upgraded(lb, figOpt()), { a: view.a, b: view.b, i: lb, X: S.x, Y: S.y, col: css, font: css('--mono'), num });
   }
+  if (events && level.unit === 'day') drawStorm(ctx, events, bars, { a: Math.ceil(view.a), b: Math.min(lb, Math.floor(view.b)), X: S.x, Y: S.y, min: settings.events, col: css, font: css('--mono') });
   if (events && level.unit === 'day') drawEvents(ctx, events, { a: view.a, b: view.b, last: lb, X: S.x, xw: pxPerBar, bottom: H - M.b, min: settings.events, col: css, font: css('--mono'), focus: mouse?.i ?? null });
   if (mouse) {
     ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
@@ -620,6 +622,19 @@ async function randomFigLine() {
   setAsOf(day, [Math.max(settings.signalView[0], Math.round(size * 1.5)), settings.signalView[1]]);
 }
 $('asof-figline').addEventListener('click', randomFigLine);
+// one of the hurricane signals of all three markets, all years (there are too few for 2015-2025 alone)
+async function randomStorm() {
+  const have = Object.keys(STORM).filter(s => marketList.some(m => m.sym === s)), all = [];
+  for (const sym of have) { const b = (await marketCache.get(sym)).bars.map(x => ({ d: x[0] })); for (const [i, x] of stormDays(evAll, sym, b)) if (i > 60) all.push({ sym, i, d: b[i].d, x }); }
+  if (!all.length) { asofOut.textContent = 'Keine Hurrikan-Signale vorhanden.'; return; }
+  const p = all[Math.floor(Math.random() * all.length)];
+  if (!settings.events) { settings.events = 3; persist(); eventButtons(); }
+  hideFuture();
+  if (p.sym !== curSym) await loadMarket(p.sym, p.d);
+  signalInfo = { day: p.i, text: `Hurrikan ${p.x.dir === 'long' ? '▲ long' : '▼ short'}, ${p.x.text}` };
+  setAsOf(p.i, settings.signalView);
+}
+$('asof-storm').addEventListener('click', randomStorm);
 $('asof-prev').addEventListener('click', () => stepAsOf(-1));
 $('asof-next').addEventListener('click', () => stepAsOf(1));
 $('asof-rand').addEventListener('click', () => {
@@ -760,6 +775,32 @@ function eventButtons() {
   }));
 }
 eventButtons();
+// playing trades through from the day shown (play.mjs), in windows on top of the chart
+let playing = false;
+async function play() {
+  const out = $('play-note');
+  if (asOf === null) { out.textContent = 'Erst einen Stichtag wählen.'; return; }
+  if (playing) return;
+  playing = true; out.textContent = '';
+  const space = curSpace, level = curLevel, mark = pinnedLines().map(l => snapshot(l, asOf, MIN_LEN)).filter(Boolean);
+  try {
+    await openPlay({ sym: curSym, date: bars[asOf].d, prefs: settings.play, save: persist, favorites: settings.favorites, ratio: sel.ratio,
+      first: mark.length === 1 ? mark[0] : null,
+      source: async sym => {
+        const mk = await marketCache.get(sym), tol = mk.tol?.[space]?.[level], b = mk.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c }));
+        const e = tol == null ? null : await setCache.get(setKey(sym, space, tol)).catch(() => null);
+        return { name: `${mk.name} (${sym})`, dec: mk.dec, market: { sym, tick: mk.tick, multiplier: mk.multiplier }, bars: b, rolls: mk.rolls, raw: e?.set ? decodeRows(e.set.l, { bars: b, tick: mk.tick, space }) : null };
+      } });
+  } catch (e) { out.textContent = `Geht nicht: ${e.message}`; }
+  playing = false;
+}
+function playButtons() {
+  const btn = (text, attrs, fn) => { const b = document.createElement('button'); Object.assign(b, { className: 'chip', textContent: text, ...attrs }); b.addEventListener('click', fn); return b; };
+  const name = MODES.find(([m]) => m === settings.play.mode)[1];
+  $('play-modes').replaceChildren(...MODES.map(([m, t]) => { const b = btn(t, {}, () => { settings.play.mode = m; persist(); playButtons(); }); b.setAttribute('aria-pressed', m === settings.play.mode); return b; }));
+  $('play-go').replaceChildren(btn(`▶ ${name} durchspielen`, { id: 'play-start' }, play));
+}
+playButtons();
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
@@ -768,7 +809,7 @@ $('set-save').addEventListener('click', () => {
 });
 $('set-reset').addEventListener('click', () => {
   const fav = settings.favorites;
-  Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav });
+  Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav, play: settings.play });
   persist(); SET_FIELDS.forEach(([id, , get]) => $(id).value = get()); $('set-prefetch').checked = settings.prefetch;
   makeCaches(); breakFields(); figButtons(); eventButtons(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
 });
