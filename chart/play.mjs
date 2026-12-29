@@ -12,7 +12,7 @@ const MAX = 4, ALL = new Set(['5', '1', 'q', 's']), RUN_MS = 350, LIMIT = 750;
 export function cleanPlay(p) {
   const strats = STRATS.map((d, k) => {
     const s = Array.isArray(p?.strats) && p.strats[k] ? p.strats[k] : d;
-if (p.v === 2 || s === d) return cleanStrat(s);
+if (p?.v === 2 || s === d) return cleanStrat(s);
     // stored before two defaults changed: the fixed stop became 1-2-3, pullback orders stand 20 candles
     if (s.name === 'Ausbruch, fester Stop, 2 R' && s.stop?.id === 'kerzen') return cleanStrat({ ...s, name: d.name, stop: d.stop });
     return cleanStrat(s.days === 10 ? { ...s, days: undefined } : s);
