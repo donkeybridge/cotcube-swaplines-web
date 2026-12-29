@@ -17,3 +17,6 @@ die Pfade darin zeigen noch dorthin (`/tmp/swaptest/all`, `/tmp/swaptest/cotcube
 Tickgrößen-Korrekturen gegenüber `symbols.csv`: SB 0,01, KC 0,05, CT 0,01, J6 0,00005.
 | fetch_nhc.sh | Hurrikan-Daten (NHC a-/b-decks 1998–2025, HURDAT2) nach ~/swapdata/events/nhc für den Ereigniskalender (Phase 8) |
 | fetch_alfred.py | US-Konjunkturdaten (13 Reihen) mit Veröffentlichungstagen und Erstwerten aus ALFRED nach ~/swapdata/events/alfred; Schlüssel FRED= in ~/.config/cotcube/keys |
+| fetch_usda.py | WASDE-Archiv und NASS Quick Stats ab 2000 über einen Rechner in den USA nach ~/swapdata/events/usda |
+| fetch_termine.py | Fed-Sitzungen, Leitzins, EIA-Lager, Konjunkturreihen mit allen Datenständen nach ~/swapdata/events |
+| build_events.py | baut daraus `events.json` (Termine mit Werten) für Chart und UAT |

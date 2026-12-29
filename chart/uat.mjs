@@ -10,6 +10,7 @@ import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, up
 import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
+import { eventLayer, drawEvents, eventLines, eventTitle, eventValues, evChips, whenText, cleanLevel } from './events.mjs';
 import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
 import { placeOrder, cancelOrder, modifyOrder, planRoll, setAutoExit } from './uat/core/orders.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT, BREAK_OLD, STOP_DEFAULT } from './uat/core/rules.mjs';
@@ -22,7 +23,7 @@ import { exportBackup, importBackup } from './uat/core/backup.mjs';
 const RULESET = 2, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT });
+const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, events: 3 });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '1–3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
@@ -65,6 +66,8 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise(res => setTimeout(()
 let store, anchorStore, serverOk = false, markets = [];
 const marketName = sym => markets.find(m => m.sym === sym)?.name ?? sym;
 const marketCache = new Map(), lineCache = new Map();
+let eventData = null; // events.json, loaded once with the first account
+const loadEventData = () => eventData ??= fetchJSON('events.json').catch(() => null);
 async function loadMarket(sym) {
   if (!marketCache.has(sym)) marketCache.set(sym, fetchJSON(`market_${sym}.json`).then(m => ({ ...m, bars: m.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c })) })));
   return marketCache.get(sym);
@@ -178,6 +181,8 @@ async function showSession(id) {
   let { events, notice } = await openSession(store, anchorStore, id);
   const start = upcast(events[0]).data, syms = start.legs.map(l => l.market);
   const mks = Object.fromEntries(await Promise.all(syms.map(async s => [s, await loadMarket(s)])));
+  const evData = await loadEventData(), evs = Object.fromEntries(syms.map(s => [s, eventLayer(evData, s, mks[s].bars)]));
+  let evMin = cleanLevel(chartSettings.events); // scheduled releases shown from this level on (view only)
   const mkMap = Object.fromEntries(syms.map(s => [s, { bars: mks[s].bars, rolls: mks[s].rolls }]));
   // practice accounts have their own clock (last candle), real-time accounts the real one
   const practice = !!start.params?.practice, clock = () => sessionNow(events);
@@ -250,6 +255,7 @@ async function showSession(id) {
       h('div', { class: 'group' }, h('span', {}, 'Bruch'), ...rulesFor('break').map(r => chip(r.label, vr.brk.id === r.id, () => {
         vr.brk = ruleSpec('break', acct.brk.id === r.id ? acct.brk : chartSettings.brk.id === r.id ? chartSettings.brk : { id: r.id }); reloadLines(); }, { title: ruleText('break', { id: r.id }) }))),
       h('div', { class: 'group' }, h('span', {}, 'Figuren'), ...figChips(figs).map(([, t, on, next, title]) => chip(t, on, () => { figs = next; render(); }, { title }))),
+      ...(evData ? [h('div', { class: 'group' }, h('span', {}, 'Termine'), ...evChips(evMin).map(([n, t, on]) => chip(t, on, () => { evMin = n; render(); })))] : []),
       h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, d === DEV, () => {},
         d === DEV ? {} : { disabled: true, title: 'Für diese Deviation sind keine Linien gerechnet' }))),
       h('div', { class: 'group ratio' }, h('span', {}, 'min_ratio'), ratioIn, ratioOut),
@@ -303,9 +309,10 @@ async function showSession(id) {
   const statsPanel = h('section', { class: 'panel' }, h('h2', {}, 'Auswertung in R (Van Tharp)'), statsBody);
   const orderNote = h('p', { class: 'uat-note', role: 'status' }), orderList = h('div', { class: 'uat-orders' });
   const send = h('button', { class: 'chip primary', onclick: () => serial(submit) }, 'Order aufgeben');
+  const evRow = h('p', { class: 'uat-note gm', role: 'status', hidden: true });
   const orderPanel = h('section', { class: 'panel' }, h('h2', {}, 'Orders'),
     h('div', { class: 'uat-ticket' }, lab('Seite', f.side), lab('Typ', f.type), lab('Menge', f.qty), ...Object.values(rows), lab('Gültig', f.valid), lab('Rolle', f.role), send),
-    sizeRow, orderNote, orderList);
+    sizeRow, evRow, orderNote, orderList);
   const showFields = () => {
     const t = f.type.value;
     rows.price.hidden = !['limit', 'stop', 'stopLimit'].includes(t);
@@ -407,6 +414,10 @@ async function showSession(id) {
     send.disabled = off;
     const left = v.legs.find(l => l.market === cur)?.contractLeft;
     f.valid.querySelector('option[value="contract"]').textContent = left != null ? `bis Kontraktende (noch ${left} Handelstage)` : 'bis Kontraktende';
+    // the next candle carries an important release: a hint only, trading stays possible
+    const big = evs[cur].ahead(v.legs.find(l => l.market === cur).bars.length - 1, 3, 1);
+    evRow.hidden = !big.length || look > 0;
+    evRow.textContent = `Achtung: Morgen kommt ${big.map(e => e.name).join(' und ')}. Die Order trifft auf die Kerze dieses Termins.`;
     const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
     if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
     const leg = v.legs.find(l => l.market === cur), auto = leg.autoExit;
@@ -440,7 +451,7 @@ async function showSession(id) {
     banner, h('div', { class: 'uat-row' }, legChips, spanChips), h('div', { class: 'uat-row' }, dayChips), controls,
     h('div', { class: 'chart' }, canvas, tip, h('div', { class: 'zoombtns' },
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
-    h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt waagerecht (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien) und senkrecht, Doppelklick setzt zurück, die linke Umschalttaste schaltet den Infokasten aus und ein. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
+    h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt waagerecht (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien) und senkrecht, Doppelklick setzt zurück, die Umschalttaste blendet den Infokasten aus, solange du sie hältst. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
     figNote, rulesNote,
     orderPanel, statsPanel,
     h('section', { class: 'panel' }, h('h2', {}, 'Sicherung'),
@@ -550,6 +561,13 @@ async function showSession(id) {
             (l.autoExit ? 'geschlossen: Der Auto-Ausstieg läuft, der Stop folgt jeder Kerze, spätestens der letzte Schlusskurs gilt. ' : 'geschlossen: in den letzten Tagen mit Auto-Ausstieg, spätestens zum letzten Schlusskurs. '),
         h('button', { class: 'chip', disabled: v.locked || look > 0, onclick: () => serial(() => roll(l.market, !l.rollPlanned)) }, l.rollPlanned ? 'Doch nicht rollen' : 'Rollen')));
     }
+    // releases per market: today's results and what is announced
+    const agenda = !evMin ? [] : v.legs.map(l => {
+      const i = l.bars.length - 1, now = evs[l.market].day(i, evMin).map(e => `heute ${eventTitle(e)}${e.values.length ? ` (${eventValues(e).join('; ')})` : ''}`);
+      const next = evs[l.market].ahead(i, evMin).map(e => `${whenText(e.in)} ${e.name}`);
+      return now.length + next.length ? h('span', {}, h('b', {}, `${marketName(l.market)}: `), [...now, ...next].join(' · ')) : null;
+    }).filter(Boolean);
+    if (agenda.length) notes.push(h('p', { class: 'uat-note gm' }, h('b', {}, 'Termine'), ...agenda.flatMap(x => [h('br'), x])));
     banner.replaceChildren(...notes);
     legChips.replaceChildren(...v.legs.map(l => h('button', { class: 'chip', 'aria-pressed': String(l.market === cur), onclick: () => select(l.market) },
       `${marketName(l.market)} (${l.market})`, l.position.qty ? h('small', {}, ` ${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}`) : null,
@@ -569,7 +587,7 @@ async function showSession(id) {
   }
   function drawChart(v = view) {
     layers[cur].setLines(lines, figOpt());
-    geo = draw(canvas, bars(), lines, mks[cur].bars.length, win(), vr, pins, counterGrey, look ? [] : v.orders.filter(o => o.market === cur), yOff, { layer: layers[cur], f: figs, opt: figOpt(), focus });
+    geo = draw(canvas, bars(), lines, mks[cur].bars.length, win(), vr, pins, counterGrey, look ? [] : v.orders.filter(o => o.market === cur), yOff, { layer: layers[cur], f: figs, opt: figOpt(), focus }, { layer: evs[cur], min: evMin, focus });
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
@@ -621,7 +639,8 @@ async function showSession(id) {
     if (at !== focus) { focus = at; drawChart(); }
     if (!b) { tip.hidden = true; return; }
     tip.replaceChildren(h('b', {}, dmy(b.d)), h('br'), `O ${num(b.o, geo.dec)}  H ${num(b.h, geo.dec)}`, h('br'), `L ${num(b.l, geo.dec)}  C ${num(b.c, geo.dec)}`,
-      ...figsOf(at).flatMap(q => [h('br'), h('b', { class: biasWord(q.dir)[1] }, biasWord(q.dir)[0]), ' ', figText(q, p => num(p, mks[cur].dec ?? 2))]));
+      ...figsOf(at).flatMap(q => [h('br'), h('b', { class: biasWord(q.dir)[1] }, biasWord(q.dir)[0]), ' ', figText(q, p => num(p, mks[cur].dec ?? 2))]),
+      ...evs[cur].day(at, evMin).flatMap(q => { const [t, ...x] = eventLines(q); return [h('br'), h('b', {}, t), ...x.flatMap(y => [h('br'), y])]; }));
     tip.hidden = e.shiftKey;
     tip.style.left = `${Math.max(8, Math.min(x + 14, r.width - tip.offsetWidth - 8))}px`;
     tip.style.top = `${Math.max(8, e.clientY - r.top - 70)}px`;
@@ -672,7 +691,7 @@ function eventText(e) {
 }
 
 // --- lines and drawing ----------------------------------------------------------------------------------------
-function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = [], yOff = 0, figs = null) {
+function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = [], yOff = 0, figs = null, evt = null) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -738,6 +757,7 @@ for (const o of orders) for (const [px, tag] of [[o.price, o.type === 'limit' ? 
   }
   if (figs?.f.up) drawUpgraded(g, figs.layer.upgraded(day, figs.opt), { a, b: last, i: day, X, Y, col, font: '"IBM Plex Mono", monospace', num: p => num(p, p < 10 ? 4 : 2) });
   if (figs) drawFigures(g, figs.layer, vb, { ...figs, a, b: end, X, Y, xw, col, font: '"IBM Plex Mono", monospace' });
+  if (evt) drawEvents(g, evt.layer, { a, b: last, last: day, X, xw, bottom: H - pad.b, min: evt.min, col, font: '"IBM Plex Mono", monospace', focus: evt.focus });
   g.restore();
   const dec = Math.max(0, Math.min(6, Math.ceil(-Math.log10((hi - lo) / 400))));
   return { xw, dec, segs, ph: H - pad.t - pad.b, index: x => Math.max(a, Math.min(end, a + Math.floor((x - pad.l) / xw))) };

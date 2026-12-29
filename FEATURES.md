@@ -62,6 +62,14 @@ Nachtrag (2026-12-29): Die EIA-API ist von hier erreichbar, der frühere 403 kam
 Abfrage. NASS und ESMIS/WASDE gehen nur aus den USA, dafür steht ein Rechner in New Jersey (`~/.config/cotcube/usda_via`).
 Geladen wird mit `pipeline/fetch_usda.py` **ab 2000**, passend zu den Kursen.
 
+**Umgesetzt (2026-12-29), erster Teil:** `chart/events.mjs` für Chart und UAT, Daten `events.json` aus `pipeline/fetch_termine.py`
+und `pipeline/build_events.py`. Drin: Arbeitsmarkt, CPI, Fed, BIP, PPI, Einzelhandel, PCE, Industrieproduktion, Erstanträge,
+Michigan, Baubeginne, langlebige Güter, WASDE (US-Endbestände), EIA Öl und Gas. Chart: Marken an der Zeitachse, Werte im
+Infokasten. UAT: Banner „morgen / in N Handelstagen“, Ergebnis mit der Kerze, Hinweis im Ticket bei Stufe 3 (sperrt nicht).
+Überraschende Zinsschritte (7 seit 2000) werden nicht angekündigt. Bewusst ohne Farbe: Erwartungen der Analysten fehlen.
+Offen: übrige USDA-Berichte (Bestände, Aussaat, Hogs & Pigs, Cattle on Feed, Crop Progress; Termine aus dem ESMIS-Archiv),
+Hurrikane, Erstanträge vor 2009, Gasspeicher vor 2010, Termine nach dem letzten Kurs (für live), andere Notenbanken.
+
 ### USDA-Daten vor 2000 (2026-12-29)
 
 NASS reicht je nach Ware bis in die 1860er zurück, das WASDE-Archiv bis September 1973 (alte Berichte nur als PDF).

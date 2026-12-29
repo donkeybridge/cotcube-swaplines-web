@@ -5,17 +5,18 @@ import {
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
 import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
+import { eventLayer, drawEvents, eventHtml, evChips, whenText, cleanLevel, esc } from './events.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true, events: 3,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
 try { settings.brk = ruleSpec('break', settings.brk); } catch { settings.brk = BREAK_DEFAULT; } // e.g. a rule that no longer exists
-settings.figs = cleanFigs(settings.figs);
+settings.figs = cleanFigs(settings.figs); settings.events = cleanLevel(settings.events);
 const persist = () => saveSettings(storage, settings);
 
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
@@ -35,7 +36,7 @@ const curDev = DEV;
 const tolsOf = (space = curSpace) => MK?.tol?.[space] ?? [];
 const curTolOf = () => tolsOf()[curLevel];
 const tolText = (t = curTolOf()) => t == null ? '–' : curSpace === 'log' ? `${num(t, 3)} %` : `${t} Ticks = ${num(t * TICK)}`;
-let curSet = null, curRaw = [], figures = null; // figures: chart figures of the current market
+let curSet = null, curRaw = [], figures = null, evAll = null, events = null; // figures, events: chart figures and scheduled releases of the current market
 const figOpt = () => ({ ratio: sel.ratio, near: settings.near, last: lastBar() });
 let asOf = null, showFuture = false, pinMode = false;
 const pinned = new Set(), pendingPins = new Set();
@@ -299,6 +300,7 @@ function draw() {
     figures.setLines(curRaw, figOpt());
     drawUpgraded(ctx, figures.upgraded(lb, figOpt()), { a: view.a, b: view.b, i: lb, X: S.x, Y: S.y, col: css, font: css('--mono'), num });
   }
+  if (events && level.unit === 'day') drawEvents(ctx, events, { a: view.a, b: view.b, last: lb, X: S.x, xw: pxPerBar, bottom: H - M.b, min: settings.events, col: css, font: css('--mono'), focus: mouse?.i ?? null });
   if (mouse) {
     ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
     const x = Math.round(S.x(mouse.i)) + 0.5;
@@ -424,6 +426,12 @@ cv.addEventListener('pointermove', ev => {
   });
   if (figures && i <= lastBar()) figures.day(i, settings.figs, figOpt()).forEach(x => { html += `<br>—<br>${bias(x.dir)} <b>${figText(x, num).replace(':', '</b><br>')}`; });
   if (figures && settings.figs.up && i === lastBar()) figures.upgraded(i, figOpt()).forEach(u => { html += `<br>—<br>${bias(u.dir)} <b>${upText(u, num, d => fmt(bars[d].d)).replace(':', '</b><br>')}`; });
+  if (events && settings.events) {
+    if (i <= lastBar()) events.day(i, settings.events).forEach(e => { html += `<br>—<br>${eventHtml(e)}`; });
+    // announced ones: all of them at the last shown candle, on a hidden day only its own
+    const soon = events.ahead(lastBar(), settings.events).filter(e => i === lastBar() || lastBar() + e.in === i);
+    if (soon.length) html += `<br>—<br><b>Termine</b><br>${soon.map(e => `${whenText(e.in)}: ${esc(e.name)}`).join('<br>')}`;
+  }
   const l = hover !== null && byKey.get(hover);
   if (l) html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
     `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
@@ -698,7 +706,7 @@ async function loadMarket(sym, date) {
   TICK = MK.tick; DEC = MK.dec;
   const idx = new Map(bars.map((b, i) => [b.d, i]));
   rolls = MK.rolls.map(([d, from, to]) => [idx.get(d), from, to]).filter(r => r[0] !== undefined);
-  prepareCot(); buildDropdown(); figures = figureLayer(bars, TICK);
+  prepareCot(); buildDropdown(); figures = figureLayer(bars, TICK); events = evAll && eventLayer(evAll, sym, bars);
   $('title').textContent = `${MK.name} (${MK.sym}) – Swaplines ${MK.from.slice(0, 4)}–${MK.to.slice(0, 4)}`;
   $('eyebrow').textContent = `${MK.sym} · ${MK.cat} · Tageskerzen · Fenster = ganze Historie`;
   curSet = null; curRaw = []; pinned.clear(); hover = null; activeRow = null; tableKey = ''; aggKey = '';
@@ -743,6 +751,15 @@ function figButtons() {
   }));
 }
 figButtons();
+function eventButtons() {
+  $('events').replaceChildren(...evChips(settings.events).map(([n, text, on]) => {
+    const b = document.createElement('button');
+    Object.assign(b, { className: 'chip', textContent: text }); b.setAttribute('aria-pressed', on);
+    b.addEventListener('click', () => { settings.events = n; persist(); eventButtons(); draw(); });
+    return b;
+  }));
+}
+eventButtons();
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
@@ -753,7 +770,7 @@ $('set-reset').addEventListener('click', () => {
   const fav = settings.favorites;
   Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav });
   persist(); SET_FIELDS.forEach(([id, , get]) => $(id).value = get()); $('set-prefetch').checked = settings.prefetch;
-  makeCaches(); breakFields(); figButtons(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
+  makeCaches(); breakFields(); figButtons(); eventButtons(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
 });
 
 // ---- start ------------------------------------------------------------------------------------------------
@@ -762,11 +779,12 @@ new MutationObserver(draw).observe(document.documentElement, { attributes: true,
 window.addEventListener('resize', resize);
 syncChips();
 resize();
-const [mk, j, ca] = await Promise.all([
+const [mk, j, ca, ev] = await Promise.all([
   fetchJSON('markets.json'),
   fetch('asof.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
   fetch('cot_net.json').then(r => r.ok ? r.json() : null).catch(() => null),
+  fetch('events.json').then(r => r.ok ? r.json() : null).catch(() => null),
 ]);
-marketList = mk; cotAll = ca;
+marketList = mk; cotAll = ca; evAll = ev;
 const start = j?.market && mk.some(m => m.sym === j.market) ? j.market : mk.some(m => m.sym === curSym) ? curSym : mk[0].sym;
 await loadMarket(start, j?.date);

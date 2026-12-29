@@ -41,11 +41,14 @@ export function eventLayer(data, sym, bars) {
   };
 }
 
+// buttons as [level, label, pressed]
+export const evChips = min => EV_LEVELS.map(([n, t]) => [n, t, n === min]);
 export const whenText = n => n === 1 ? 'morgen' : `in ${n} Handelstagen`;
+export const eventTitle = e => e.name + (e.unscheduled ? ' (überraschend)' : '');
+export const eventValues = e => e.values.map(f => `${f.l} ${one(f, f.v[0])}${f.v[1] == null ? '' : `, zuvor ${one(f, f.v[1])}`}`);
 // lines for the tooltip: [title, one line per value …]
 export function eventLines(e) {
-  return [e.name + (e.unscheduled ? ' (überraschend)' : ''),
-    ...e.values.map(f => `${f.l} ${one(f, f.v[0])}${f.v[1] == null ? '' : `, zuvor ${one(f, f.v[1])}`}`),
+  return [eventTitle(e), ...eventValues(e),
     ...(e.values.length && e.note ? [e.note] : []), ...(e.estimated ? ['Tag geschätzt (Feiertagswoche)'] : [])];
 }
 export const eventHtml = e => { const [t, ...rest] = eventLines(e); return [`<b>${esc(t)}</b>`, ...rest.map(esc)].join('<br>'); };
