@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """USDA-Daten vorsichtig und rückwärts holen: WASDE-Archiv und NASS Quick Stats.
 
-  fetch_usda.py wasde ZIEL [--seiten N]   Bericht für Bericht, neuester zuerst
-  fetch_usda.py nass  ZIEL [--waren CORN,WHEAT] [--dekaden N]
+  fetch_usda.py wasde ZIEL [--ab 2000] [--seiten N]   Bericht für Bericht, neuester zuerst
+  fetch_usda.py nass  ZIEL [--ab 2000] [--waren CORN,WHEAT] [--dekaden N]
 
 Beide Seiten sperren Adressen ausserhalb der USA. Abgerufen wird deshalb per ssh mit curl
 auf dem Rechner, der in ~/.config/cotcube/usda_via steht (benutzer@host). Der NASS-Schlüssel
@@ -78,13 +78,15 @@ def pick(files):
     return best or [f for f in files if f.lower().endswith('.pdf')]
 
 
-def wasde(ziel, seiten):
+def wasde(ziel, seiten, ab):
     os.makedirs(ziel, exist_ok=True)
     idx = os.path.join(ziel, 'index.json')
     index = json.load(open(idx)) if os.path.exists(idx) else {}
     seite = 0
     while seiten is None or seite < seiten:
         rel = releases(get(f'{WASDE}?page={seite}', PAUSE['wasde']).decode('utf8', 'replace'))
+        ende = not rel or int(rel[-1][0][:4]) < ab
+        rel = [x for x in rel if int(x[0][:4]) >= ab]
         if not rel:
             break
         neu = 0
@@ -97,11 +99,13 @@ def wasde(ziel, seiten):
                     neu += 1
         save(idx, json.dumps(dict(sorted(index.items())), indent=1).encode())
         say(f'Seite {seite}: {rel[-1][0][:10]} bis {rel[0][0][:10]}, {neu} neue Dateien, {len(index)} Berichte')
+        if ende:
+            break
         seite += 1
     say('WASDE fertig,', len(index), 'Berichte')
 
 
-def nass(ziel, waren, dekaden):
+def nass(ziel, waren, dekaden, ab):
     os.makedirs(ziel, exist_ok=True)
     key = next(z.split('=', 1)[1].strip() for z in open(CONF + 'keys') if z.startswith('NASS='))
     heute = time.gmtime().tm_year
@@ -128,10 +132,10 @@ def nass(ziel, waren, dekaden):
         return n
 
     for ware in waren.split(','):
-        alle = int(ask('get_counts', ware)['count'])
+        alle = int(ask('get_counts', ware, year__GE=ab)['count'])
         von, runde, summe = heute // 10 * 10, 0, 0
-        while summe < alle and von >= 1800 and (dekaden is None or runde < dekaden):
-            bis = min(von + 9, heute)
+        while summe < alle and von + 9 >= ab and (dekaden is None or runde < dekaden):
+            von, bis = max(von, ab), min(von + 9, heute)
             fertig = os.path.join(ziel, f'{ware}_{von}-{bis}.fertig')   # enthält die Zeilenzahl
             if bis < heute and os.path.exists(fertig):
                 summe += int(open(fertig).read())
@@ -140,7 +144,7 @@ def nass(ziel, waren, dekaden):
                 summe += n
                 if bis < heute:
                     save(fertig, str(n).encode())
-            von, runde = von - 10, runde + 1
+            von, runde = von // 10 * 10 - 10, runde + 1
         say(f'{ware}: {summe} von {alle} Zeilen', 'vollständig' if summe == alle else 'UNVOLLSTÄNDIG' if dekaden is None else '')
 
 
@@ -148,8 +152,9 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('was', choices=['wasde', 'nass'])
     p.add_argument('ziel')
+    p.add_argument('--ab', type=int, default=2000, help='frühestes Jahr')
     p.add_argument('--seiten', type=int)
     p.add_argument('--waren', default=WAREN)
     p.add_argument('--dekaden', type=int)
     a = p.parse_args()
-    wasde(a.ziel, a.seiten) if a.was == 'wasde' else nass(a.ziel, a.waren, a.dekaden)
+    wasde(a.ziel, a.seiten, a.ab) if a.was == 'wasde' else nass(a.ziel, a.waren, a.dekaden, a.ab)
