@@ -3,12 +3,13 @@
 // hidden start day each), account with margin and margin call, lock window, countdown to the next candle, pause
 // notices, protocol and backup. State lives in the artifact's db (server) or, without it, in this browser.
 // Orders (phase 6): ticket for the current market, standing orders, order prices in the chart.
+// Practice accounts: the next candle on a button press instead of real time; both kinds can look back candle by candle.
 // Accounting (phase 7): protective stop required for entries, size for 1 % risk, trades in R and Van Tharp statistics.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
-import { DEFAULT_PARAMS, startSession, sync, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
+import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
-import { nextRollover, isOrderLocked } from './uat/core/calendar.mjs';
+import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
 import { placeOrder, cancelOrder, modifyOrder } from './uat/core/orders.mjs';
 import { riskSize, trades, stats } from './uat/core/trades.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
@@ -113,21 +114,24 @@ async function showList(message) {
     h('div', { class: 'chips' },
       h('button', { class: 'chip primary', onclick: async e => {
         e.target.disabled = true; status.textContent = 'Kurse und Linien werden geladen, Starttage verdeckt gezogen …';
-        try { await newSession(+cap.value, rules); } catch (err) { status.textContent = `Fehler: ${err.message}`; e.target.disabled = false; }
+        try { await newSession(+cap.value, rules, kind.value === 'practice'); } catch (err) { status.textContent = `Fehler: ${err.message}`; e.target.disabled = false; }
       } }, 'Mit diesen Regeln eröffnen'),
       h('button', { class: 'chip', onclick: () => { confirmBox.hidden = true; start.hidden = false; } }, 'Abbrechen')));
   const start = h('button', { class: 'chip primary', onclick: () => { start.hidden = true; confirmBox.hidden = false; } }, 'Konto eröffnen');
+  const kind = h('select', { id: 'uat-kind' }, h('option', { value: 'real' }, 'Echtzeit: eine Kerze pro Handelstag'), h('option', { value: 'practice' }, 'Übung: nächste Kerze auf Knopfdruck'));
   const mkts = list => (list ?? []).map(m => m).join(' · ');
   frame(
     list.length ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Eröffnet'), h('th', {}, 'Märkte'), h('th', { class: 'num' }, 'Startkapital'), h('th', {}, ''))),
       h('tbody', {}, list.map(s => h('tr', {},
-        h('td', {}, dmy(new Date(s.startedAt).toISOString().slice(0, 10))),
+        h('td', {}, dmy(new Date(s.startedAt).toISOString().slice(0, 10)), s.practice ? h('small', {}, ' · Übung') : null),
         h('td', {}, mkts(s.markets ?? [s.market])), h('td', { class: 'num' }, usd(s.startCapital)),
         h('td', {}, h('div', { class: 'chips' }, h('button', { class: 'chip', onclick: () => showSession(s.id) }, 'Öffnen'), deleteButton(s, status)))))))) : h('p', { class: 'uat-note' }, 'Noch kein Konto.'),
     h('section', { class: 'panel uat-new' },
       h('h2', {}, 'Neues Konto'),
       h('label', { for: 'uat-cap' }, 'Startkapital (USD)'), cap,
+      h('label', { for: 'uat-kind' }, 'Art'), kind,
+      h('p', { class: 'help' }, 'Übungskonten haben kein Warten und keine Sperrzeit. Ihre Trades zählen nicht für die Entscheidung, live zu gehen.'),
       h('p', { class: 'help' }, `Märkte: ${DEFAULT_PARAMS.markets.map(s => `${marketName(s)} (${s})`).join(', ')}. Jeder Markt bekommt einen eigenen verdeckten Starttag (2015–2025), der für dich „heute“ ist. Mindestens ein Markt hat heute ein Signal, ein weiterer in den nächsten ${DEFAULT_PARAMS.signals.soonDays} Handelstagen. Das Kapital gilt für alle Märkte gemeinsam; fällt das Konto unter die Erhaltungsmargin (${num(DEFAULT_PARAMS.marginCall.maintenance * 100, 0)} % der Anfangsmargin), kommt ein Margin Call. Empfehlung: 50.000 $ oder der Betrag, mit dem du live gehen willst.`),
       start, confirmBox, status));
 }
@@ -152,7 +156,7 @@ function deleteButton(s, status) {
   return btn;
 }
 
-async function newSession(capital, rules) {
+async function newSession(capital, rules, practice = false) {
   const syms = DEFAULT_PARAMS.markets;
   const inputs = await Promise.all(syms.map(async sym => {
     const mk = await loadMarket(sym);
@@ -160,7 +164,7 @@ async function newSession(capital, rules) {
   }));
   const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 10);
   const rng = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
-  const ev = await startSession({ id, markets: inputs, rng, now: new Date(), startCapital: capital, ruleset: RULESET, data: DATA, params: { lines: rules } });
+  const ev = await startSession({ id, markets: inputs, rng, now: new Date(), startCapital: capital, ruleset: RULESET, data: DATA, params: { lines: rules, ...(practice ? { practice: true } : {}) } });
   await saveSession(store, anchorStore, ev);
   await showSession(id);
 }
@@ -173,7 +177,18 @@ async function showSession(id) {
   const start = upcast(events[0]).data, syms = start.legs.map(l => l.market);
   const mks = Object.fromEntries(await Promise.all(syms.map(async s => [s, await loadMarket(s)])));
   const mkMap = Object.fromEntries(syms.map(s => [s, { bars: mks[s].bars, rolls: mks[s].rolls }]));
-  const hs = holidaysOf(start.holidays ?? ['DE'], +events[0].ts.slice(0, 4), new Date().getUTCFullYear() + 1);
+  // practice accounts have their own clock (last candle), real-time accounts the real one
+  const practice = !!start.params?.practice, clock = () => sessionNow(events);
+  let hs = [];
+  const loadHolidays = () => { hs = holidaysOf(start.holidays ?? ['DE'], +events[0].ts.slice(0, 4), clock().getUTCFullYear() + 1); };
+  loadHolidays();
+  const isLocked = () => !practice && lockedAt(new Date(), { holidays: hs });
+  // write only what is not stored yet (after a failed write the next one catches up); actions that append events run
+  // one after the other, so that two clicks never build on the same last event
+  let saved = events.length, queue = Promise.resolve();
+  const persist = async ev => { events = ev; await saveSession(store, anchorStore, ev, { from: saved }); saved = ev.length; };
+  const serial = fn => (queue = queue.then(fn, fn));
+  let look = 0, stepping = false; // candles looked back from today (0 = today; trading only there)
   const mode = start.params?.marginCall?.mode ?? 'deadline';
   // the account's pinned rules (older accounts: the chart settings); the view starts with them and may deviate
   const acct = rulesOf(start.params?.lines ?? chartSettings), vr = rulesOf(acct);
@@ -191,6 +206,7 @@ async function showSession(id) {
   const spanChips = h('div', { class: 'chips' }, spans.map(([n, t]) => h('button', { class: 'chip', 'aria-pressed': String(n === span), onclick: e => {
     span = n; back = -Math.round(n * 0.15); yOff = 0; spanChips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === e.target))); render();
   } }, t)));
+  const dayChips = h('div', { class: 'chips' }), dayNote = h('span', { class: 'uat-note', role: 'status' });
   const backupNote = h('p', { class: 'uat-note', role: 'status' });
   const fileIn = h('input', { type: 'file', accept: '.swb,.txt', hidden: true, onchange: async () => {
     try {
@@ -198,7 +214,7 @@ async function showSession(id) {
       if (r.events[0].session !== id) throw new Error('Sicherung gehört zu einem anderen Konto');
       await saveEvents(store, r.events);
       backupNote.textContent = r.notice ? `Eingespielt. Hinweis: ${r.notice}` : 'Eingespielt.';
-      events = r.events; await tick(true);
+      events = r.events; saved = events.length; look = 0; loadHolidays(); await tick(true);
     } catch (e) { backupNote.textContent = `Nicht eingespielt: ${e.message}`; }
     fileIn.value = '';
   } });
@@ -277,7 +293,7 @@ async function showSession(id) {
   const statsBody = h('div', {});
   const statsPanel = h('section', { class: 'panel' }, h('h2', {}, 'Auswertung in R (Van Tharp)'), statsBody);
   const orderNote = h('p', { class: 'uat-note', role: 'status' }), orderList = h('div', { class: 'uat-orders' });
-  const send = h('button', { class: 'chip primary', onclick: () => submit() }, 'Order aufgeben');
+  const send = h('button', { class: 'chip primary', onclick: () => serial(submit) }, 'Order aufgeben');
   const orderPanel = h('section', { class: 'panel' }, h('h2', {}, 'Orders'),
     h('div', { class: 'uat-ticket' }, lab('Seite', f.side), lab('Typ', f.type), lab('Menge', f.qty), ...Object.values(rows), lab('Gültig', f.valid), lab('Rolle', f.role), send),
     sizeRow, orderNote, orderList);
@@ -303,8 +319,9 @@ async function showSession(id) {
   async function submit() {
     orderNote.textContent = '';
     try {
+      onlyToday();
       await tick();
-      const now = new Date(), st = await replay(events), t = f.type.value, qty = +f.qty.value;
+      const now = clock(), st = await replay(events), t = f.type.value, qty = +f.qty.value;
       const base = { market: cur, qty, validity: { days: f.valid.value === 'contract' ? null : +f.valid.value } };
       const id = () => 'o' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
       let list;
@@ -329,22 +346,25 @@ async function showSession(id) {
       }
       let ev = events;
       for (const o of list) ev = [...ev, await placeOrder(ev, await replay(ev), { order: o, now, holidays: hs })];
-      events = ev; await saveSession(store, anchorStore, events);
+      await persist(ev);
       orderNote.textContent = list.length > 1 ? 'OCO-Ausstieg aufgegeben.' : 'Order aufgegeben.';
       await tick(true);
     } catch (e) { orderNote.textContent = `Nicht aufgegeben: ${e.message}`; }
   }
+  const onlyToday = () => { if (look) throw new Error('Gehandelt wird nur heute (Knopf „Heute“)'); };
   async function modify(oid, price) {
     try {
+      onlyToday();
       if (!(price > 0)) throw new Error('Preis fehlt');
-      const ev = [...events, await modifyOrder(events, await replay(events), { id: oid, changes: { price }, now: new Date(), holidays: hs })];
-      events = ev; await saveSession(store, anchorStore, events); orderNote.textContent = 'Order geändert.'; await tick(true);
+      const ev = [...events, await modifyOrder(events, await replay(events), { id: oid, changes: { price }, now: clock(), holidays: hs })];
+      await persist(ev); orderNote.textContent = 'Order geändert.'; await tick(true);
     } catch (e) { orderNote.textContent = `Nicht geändert: ${e.message}`; }
   }
   async function cancel(oid) {
     try {
-      const ev = [...events, await cancelOrder(events, await replay(events), { id: oid, now: new Date(), holidays: hs })];
-      events = ev; await saveSession(store, anchorStore, events); await tick(true);
+      onlyToday();
+      const ev = [...events, await cancelOrder(events, await replay(events), { id: oid, now: clock(), holidays: hs })];
+      await persist(ev); await tick(true);
     } catch (e) { orderNote.textContent = `Nicht gelöscht: ${e.message}`; }
   }
   const orderText = o => `${o.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(o.qty)} ${TYPE_TXT[o.type] ?? o.type}` +
@@ -353,7 +373,8 @@ async function showSession(id) {
     (o.protect != null ? ` · Schutz-Stop ${num(o.protect, mks[o.market].dec ?? 2)}` : '') +
     (o.expires == null ? ' · bis Kontraktende' : '');
   function renderOrders(v) {
-    send.disabled = v.locked;
+    const off = v.locked || look > 0;
+    send.disabled = off;
     const left = v.legs.find(l => l.market === cur)?.contractLeft;
     f.valid.querySelector('option[value="contract"]').textContent = left != null ? `bis Kontraktende (noch ${left} Handelstage)` : 'bis Kontraktende';
     const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
@@ -361,10 +382,11 @@ async function showSession(id) {
     orderList.replaceChildren(...[
       mine.length ? h('ul', {}, mine.map(o => {
         const pin = ['limit', 'stop', 'stopLimit'].includes(o.type) ? h('input', { type: 'number', step: 'any', value: o.price, 'aria-label': 'neuer Preis', class: 'uat-px' }) : null;
-        return h('li', {}, orderText(o), ' ', pin, pin ? h('button', { class: 'chip', disabled: v.locked, onclick: () => modify(o.id, +pin.value) }, 'Preis ändern') : null, ' ',
-          h('button', { class: 'chip', disabled: v.locked, onclick: () => cancel(o.id) }, 'Löschen'));
+        return h('li', {}, orderText(o), ' ', pin, pin ? h('button', { class: 'chip', disabled: off, onclick: () => { const px = +pin.value; serial(() => modify(o.id, px)); } }, 'Preis ändern') : null, ' ',
+          h('button', { class: 'chip', disabled: off, onclick: () => serial(() => cancel(o.id)) }, 'Löschen'));
       })) : h('p', { class: 'help' }, `Keine offenen Orders in ${marketName(cur)}.`),
       other ? h('p', { class: 'help' }, `${other} weitere offene Order(s) in anderen Märkten.`) : null,
+      look ? h('p', { class: 'help' }, 'Du schaust zurück. Gehandelt wird nur heute (Knopf „Heute“).') : null,
       v.locked ? h('p', { class: 'help' }, 'Ordereingabe gesperrt bis 22:30 (US-Sitzung).') : null].filter(Boolean));
   }
   // lines of the current market for the view's tolerance and deviation
@@ -377,10 +399,10 @@ async function showSession(id) {
 
   frameCompact(
     h('div', { class: 'uat-top' }, h('button', { class: 'chip', onclick: () => { clearInterval(timer); showList(); } }, '← Konten'),
-      h('h2', {}, `Konto vom ${dmy(new Date(events[0].ts).toISOString().slice(0, 10))}`), info,
+      h('h2', {}, `Konto vom ${dmy(new Date(events[0].ts).toISOString().slice(0, 10))}` + (practice ? ' · Übung' : '')), info,
       h('button', { class: 'chip', onclick: () => { location.hash = ''; location.reload(); } }, '← Chart')),
     notice ? h('p', { class: 'uat-note warn' }, notice) : null,
-    banner, h('div', { class: 'uat-row' }, legChips, spanChips), controls,
+    banner, h('div', { class: 'uat-row' }, legChips, spanChips), h('div', { class: 'uat-row' }, dayChips), controls,
     h('div', { class: 'chart' }, canvas, tip, h('div', { class: 'zoombtns' },
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
     h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt waagerecht (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien) und senkrecht, Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
@@ -413,6 +435,7 @@ async function showSession(id) {
         kv('Summe', r(st.n ? st.sumR : null)),
         kv('Größter Drawdown', st.n ? `${num(st.maxDD)} R` : '–'),
         kv('Regelverstöße', String(viol), viol ? 'locked' : null)),
+      practice ? h('p', { class: 'help' }, h('b', {}, 'Übungskonto: '), 'zählt nicht für die Entscheidung, live zu gehen.') : null,
       h('p', { class: 'help' }, `Ziel fürs Live-Gehen: SQN ≥ 2,5 nach 100 Trades. Stand: ${st.n} von 100 Trades. ` +
         '1 R = Abstand Einstieg–Schutz-Stop in Dollar, fest ab dem Einstieg; Ergebnis nach Gebühren.'),
       st.n ? histogram(st.rs) : null,
@@ -437,24 +460,47 @@ async function showSession(id) {
     return svg;
   }
   async function tick(force = false) {
-    const now = new Date();
-    const next = await sync(events, { markets: mkMap, now });
-    if (next.length !== events.length) { events = next; await saveSession(store, anchorStore, events); }
+    const next = await sync(events, { markets: mkMap, now: clock() });
+    if (next.length !== events.length) await persist(next);
     else if (!force && view) { render(); return; }
     lastState = await replay(events);
-    view = sessionView(lastState, { markets: mkMap, events, now });
+    view = sessionView(lastState, { markets: mkMap, events, now: clock() });
     render();
+  }
+  // practice: the next candle of all markets; what happened (fills, stops, margin) shows up below the buttons
+  async function nextCandle() {
+    if (stepping || look || view.ended) return;
+    stepping = true; renderDays();
+    try {
+      const from = events.length, next = await step(events, { markets: mkMap });
+      await persist(next); loadHolidays();
+      dayNote.textContent = events.slice(from).filter(e => e.type === 'fill' || e.type.startsWith('margin.')).map(eventText).join(' · ');
+      await tick(true);
+    } catch (e) { dayNote.textContent = `Keine neue Kerze: ${e.message}`; }
+    stepping = false; renderDays();
+  }
+  // look back candle by candle: chart and lines as they were known on that day, trading only today
+  const lookMax = () => Math.max(0, view.legs.find(l => l.market === cur).bars.length - 64);
+  const setLook = n => { look = Math.max(0, Math.min(lookMax(), n)); tip.hidden = true; render(); };
+  function renderDays() {
+    dayChips.replaceChildren(
+      h('button', { class: 'chip', title: 'Pfeil links', disabled: look >= lookMax(), onclick: () => setLook(look + 1) }, '−1 Tag'),
+      h('button', { class: 'chip', title: 'Pfeil rechts', disabled: !look, onclick: () => setLook(look - 1) }, '+1 Tag'),
+      h('button', { class: 'chip', disabled: !look, onclick: () => setLook(0) }, 'Heute'),
+      ...(practice ? [h('button', { class: 'chip primary', disabled: look > 0 || stepping || view.ended, onclick: () => serial(nextCandle) }, 'Nächste Kerze →')] : []),
+      h('span', { class: 'uat-note' }, look ? `Rückblick: ${dmy(bars().at(-1).d)}, ${look} ${look === 1 ? 'Kerze' : 'Kerzen'} vor heute` : ''), dayNote);
   }
   function render() {
     // the lock window changes with the clock, not with events: recompute it on every render
-    const now = new Date(), v = { ...view, locked: isOrderLocked(new Date(), { holidays: hs }) }, nr = nextRollover(now, { holidays: hs }), mins = Math.max(0, Math.round((nr - now) / 60000));
+    look = Math.min(look, lookMax());
+    const now = clock(), v = { ...view, locked: isLocked() }, nr = nextRollover(now, { holidays: hs }), mins = Math.max(0, Math.round((nr - now) / 60000));
     const kv = (k, val, cls) => h('div', {}, h('dt', {}, k), h('dd', { class: cls }, val));
     info.replaceChildren(h('dl', { class: 'uat-kv' },
       kv('Heute', dmy(v.today)),
       kv('Konto', `${usd(v.equity)} (Start ${usd(v.startCapital)})`),
       kv('Margin', `${usd(v.margin.initial)} gebunden · ${usd(v.margin.free)} frei`, v.margin.free < 0 ? 'locked' : null),
-      kv('Ordereingabe', v.locked ? 'gesperrt bis 22:30 (US-Sitzung)' : 'frei', v.locked ? 'locked' : 'open'),
-      kv('Nächste Kerze', v.ended ? 'keine mehr – die Daten sind zu Ende' : `${berlinTime(nr)} (in ${Math.floor(mins / 60)} h ${mins % 60} min)`)));
+      practice ? null : kv('Ordereingabe', v.locked ? 'gesperrt bis 22:30 (US-Sitzung)' : 'frei', v.locked ? 'locked' : 'open'),
+      kv('Nächste Kerze', v.ended ? 'keine mehr – die Daten sind zu Ende' : practice ? 'auf Knopfdruck' : `${berlinTime(nr)} (in ${Math.floor(mins / 60)} h ${mins % 60} min)`)));
     const notes = [];
     if (v.marginCall) notes.push(h('p', { class: 'uat-note gm call' }, h('b', {}, 'Margin Call: '),
       `Konto ${usd(v.marginCall.equity)} unter der Erhaltungsmargin von ${usd(v.marginCall.maintenance)} – ${MODE_TXT[mode] ?? MODE_TXT.deadline}.`));
@@ -465,18 +511,18 @@ async function showSession(id) {
     legChips.replaceChildren(...v.legs.map(l => h('button', { class: 'chip', 'aria-pressed': String(l.market === cur), onclick: () => select(l.market) },
       `${marketName(l.market)} (${l.market})`, l.position.qty ? h('small', {}, ` ${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}`) : null,
       l.ended ? h('small', {}, ' · Daten zu Ende') : null)));
-    const leg = v.legs.find(l => l.market === cur);
     log.replaceChildren(...events.slice(-40).reverse().map(e => h('li', {}, `${berlinTime(new Date(e.ts))} · ${eventText(e)}`)));
     renderControls();
+    renderDays();
     renderOrders(v);
     updateSize();
     renderStats();
     canvas.classList.toggle('marking', marking);
-    geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey, v.orders.filter(o => o.market === cur), yOff);
+    geo = draw(canvas, bars(), lines, mks[cur].bars.length, win(), vr, pins, counterGrey, look ? [] : v.orders.filter(o => o.market === cur), yOff);
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
-  const bars = () => view.legs.find(l => l.market === cur).bars;
+  const bars = () => { const b = view.legs.find(l => l.market === cur).bars; return look ? b.slice(0, b.length - look) : b; };
   const win = () => {
     const day = bars().length - 1;
     span = Math.max(20, Math.min(span, day + 1));
@@ -530,7 +576,15 @@ async function showSession(id) {
   reset();
   await tick(true);
   await select(cur);
-  timer = setInterval(() => tick().catch(e => console.error(e)), 30000);
+  // arrow keys look back and forward (never past today: a new candle needs the button)
+  const onKey = e => {
+    if (!canvas.isConnected) { document.removeEventListener('keydown', onKey); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, select, textarea')) return;
+    if (e.key === 'ArrowLeft') setLook(look + 1); else if (e.key === 'ArrowRight') setLook(look - 1); else return;
+    e.preventDefault();
+  };
+  document.addEventListener('keydown', onKey);
+  if (!practice) timer = setInterval(() => serial(tick).catch(e => console.error(e)), 30000);
 }
 
 function eventText(e) {
@@ -539,7 +593,7 @@ function eventText(e) {
     case 'session.start': return `Konto eröffnet, Startkapital ${usd(e.data.startCapital)}`;
     case 'day.settle': return `${m}neue Kerze`;
     case 'pause.skip': return `${m}Feiertagspause übersprungen (${e.data.to - e.data.from + 1} Tage)`;
-    case 'order.autocancel': return e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
+    case 'order.autocancel': return e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : e.data.reason === 'Position geschlossen' ? `Order ${e.data.id} gelöscht: Position ist geschlossen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
     case 'margin.call': return `Margin Call: Konto ${usd(e.data.equity)} unter ${usd(e.data.maintenance)}`;
     case 'margin.clear': return `Margin Call aufgehoben (${e.data.reason})`;
     case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : e.data.reason === 'gleiche Kerze' ? ' (Schutz-Stop schon in der Einstiegskerze erreicht)' : ''}`;

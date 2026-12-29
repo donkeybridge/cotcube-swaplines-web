@@ -16,6 +16,11 @@ Tests: `node --test 'uat/test/*.test.mjs'`
 | `core/session.mjs` | Sitzungen (Phase 5): verdeckter Zufallsstarttag 2015–2025 (320 Tage Vorlauf), `sync` hängt pro vergangenem 22:30 eine Kerze an (vor der Pause: Einstiegsorders löschen, Pause in Nullzeit), Kontrollpunkt pro echtem Monat, Datumsanzeige als echte Kalendertage rückwärts ab heute, Sitzungsansicht, Sitzungsliste, Speichern mit Anker, Öffnen mit Ketten- und Ankerprüfung, Löschen (`deleteSession`: Monatsstücke, Anker, Listeneintrag) |
 | `core/orders.mjs` | Orders (Phase 6): Market, Limit, Stop, Stop-Limit, Swapline-Order, OCO, Gültigkeit in Handelstagen (Standard 10, höchstens bis Kontraktende; kein „bis auf Widerruf“, am letzten Tag des Kontrakts enden alle Orders, auch geparkte), Sperrfenster; Füllregel je Balken (Orderpreis, bei Lücke Open; OCO: nächste am Open gewinnt); `sync` füllt vor der Kerze, danach Ablauf und Nachziehen der Swapline-Orders; Gebühr je Kontrakt und Seite (Parameter `fee`, Standard 2,5 $) |
 
+Übungskonto (`params.practice` in `session.start`): eigene Uhr, die auf der letzten Kerze steht (`sessionNow`); `step`
+holt die nächste Kerze aller Märkte, ohne Sperrzeit. Zurück geht es nie; das Zurückblättern in der Oberfläche ist nur
+Ansicht. Echtzeit-Konten lehnen `step` ab. Ausstiege schließen höchstens die offene Position; ist der Markt flach,
+enden seine übrigen Ausstiegsorders (`order.autocancel`, „Position geschlossen“).
+
 Ereignistypen: `session.start`, `order.place`, `order.modify`, `order.cancel`, `order.stash`, `order.restore`,
 `order.autocancel` (Spielleiter vor der Pause), `fill`, `day.settle`, `pause.skip`, `ruleset.change`, `checkpoint`.
 

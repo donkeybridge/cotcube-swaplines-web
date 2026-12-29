@@ -4,13 +4,15 @@
 // order cancels its group, and when two of a group would fill in the same bar the one nearer to the open wins.
 // A line order follows a line: after each candle its price is set to the line's value for the next day ± offset.
 import { append } from './log.mjs';
-import { isOrderLocked, inPause } from './calendar.mjs';
+import { isOrderLocked as lockedAt, inPause } from './calendar.mjs';
 
 export const TYPES = ['market', 'limit', 'stop', 'stopLimit', 'line'];
 // validity when none is given: 10 candles. There is no "until cancelled": every order ends with its contract at the
 // latest ({ days: null } = until the contract ends) and has to be placed again in the next one.
 export const DEFAULT_VALIDITY = { days: 10 };
 const EPS = 1e-9;
+// practice accounts have no lock window: their clock stands still until the next candle is asked for
+const isOrderLocked = (state, now, opt) => !state.params?.practice && lockedAt(now, opt);
 
 // value of a line { p, m, e, log } on bar j (log: p and m in ln units)
 export const linePrice = (l, j) => l.log ? Math.exp(l.p - l.m * (l.e - j)) : l.p - l.m * (l.e - j);
@@ -66,7 +68,7 @@ export function linePriceFor(order, day, tick) {
 // n candles of its market (1 = only the next one), { days: null } = until the contract ends; no validity = 10 candles.
 // The contract end itself is enforced by the session (contractEnds), for every order.
 export async function placeOrder(events, state, { order, now, holidays = [] }) {
-  if (isOrderLocked(now, { holidays })) throw new Error('Ordereingabe gesperrt (15:30–22:30)');
+  if (isOrderLocked(state, now, { holidays })) throw new Error('Ordereingabe gesperrt (15:30–22:30)');
   if (state.orders[order.id] || state.stash[order.id]) throw new Error(`Order ${order.id} gibt es schon`);
   validate(order, state);
   const leg = state.legs[order.market], v = order.validity ?? DEFAULT_VALIDITY;
@@ -76,7 +78,7 @@ export async function placeOrder(events, state, { order, now, holidays = [] }) {
 }
 
 export async function modifyOrder(events, state, { id, changes, now, holidays = [] }) {
-  if (isOrderLocked(now, { holidays })) throw new Error('Orderänderung gesperrt (15:30–22:30)');
+  if (isOrderLocked(state, now, { holidays })) throw new Error('Orderänderung gesperrt (15:30–22:30)');
   const cur = state.orders[id] ?? state.stash[id];
   if (!cur) throw new Error(`Order ${id} gibt es nicht`);
   const { id: _, market, side, ...rest } = changes;
@@ -85,16 +87,19 @@ export async function modifyOrder(events, state, { id, changes, now, holidays = 
 }
 
 export async function cancelOrder(events, state, { id, now, holidays = [] }) {
-  if (isOrderLocked(now, { holidays })) throw new Error('Orderlöschung gesperrt (15:30–22:30)');
+  if (isOrderLocked(state, now, { holidays })) throw new Error('Orderlöschung gesperrt (15:30–22:30)');
   if (!state.orders[id] && !state.stash[id]) throw new Error(`Order ${id} gibt es nicht`);
   return append(events, { session: events[0].session, ts: now.toISOString(), type: 'order.cancel', data: { id, reason: 'vom Nutzer' } });
 }
 
 // what one bar does to the standing orders of a market: [{ type, data }] in order — fills, OCO cancels, stop-limit
-// triggers. Orders are checked in the order they were placed.
+// triggers. Fills at the open come first, else in the order the orders were placed. Exits only reduce: they fill at
+// most the open position and never open one on the other side.
 export function processBar(state, market, bar, { fee = 0 } = {}) {
   const out = [], mine = Object.values(state.orders).filter(o => o.market === market);
-  const hits = mine.map(o => ({ o, r: check(o, bar) })).filter(x => x.r);
+  const atOpen = x => x.r.price === bar.o ? 0 : 1;
+  const hits = mine.map(o => ({ o, r: check(o, bar) })).filter(x => x.r).sort((a, b) => atOpen(a) - atOpen(b));
+  let pos = state.legs[market]?.position?.qty ?? 0;
   const done = new Set();
   // OCO: per group only the hit nearest to the open fills
   const best = new Map();
@@ -107,10 +112,12 @@ export function processBar(state, market, bar, { fee = 0 } = {}) {
     if (done.has(o.id)) continue;
     if (o.oco && r.price != null && best.get(o.oco) !== x) continue;
     if (r.trigger) { out.push({ type: 'order.modify', data: { id: o.id, triggered: true, auto: true } }); continue; }
-    const fd = { market, orderId: o.id, side: o.side, qty: o.qty, price: r.price, fee: fee * o.qty };
+    const sign = o.side === 'buy' ? 1 : -1, qty = o.role === 'exit' ? Math.min(o.qty, Math.max(0, -sign * pos)) : o.qty;
+    if (qty < EPS) continue; // an exit without a position to close
+    const fd = { market, orderId: o.id, side: o.side, qty, price: r.price, fee: fee * qty };
     if (bar.f != null) fd.f = bar.f;
     out.push({ type: 'fill', data: fd });
-    done.add(o.id);
+    done.add(o.id); pos += sign * qty;
     // entry with a protective stop: the stop goes in as an exit until the contract ends; if this same candle also
     // reaches it, it counts as hit (daily bars do not tell the order of high and low: the careful assumption)
     if (o.protect != null) {
@@ -121,7 +128,7 @@ export function processBar(state, market, bar, { fee = 0 } = {}) {
       if (hit) {
         const px = side === 'sell' ? Math.min(o.protect, r.price) : Math.max(o.protect, r.price), sd = { market, orderId: id, side, qty: o.qty, price: px, fee: fee * o.qty, reason: 'gleiche Kerze' };
         if (bar.f != null) sd.f = bar.f;
-        out.push({ type: 'fill', data: sd });
+        out.push({ type: 'fill', data: sd }); pos -= sign * o.qty;
       }
     }
     if (o.oco) for (const p of mine) if (p.oco === o.oco && p.id !== o.id && !done.has(p.id)) {
@@ -130,6 +137,11 @@ export function processBar(state, market, bar, { fee = 0 } = {}) {
   }
   return out;
 }
+
+// the market is flat after a fill: standing exits (protective stops, targets) have nothing left to close and end
+export const exitsWhenFlat = (state, market) => Math.abs(state.legs[market].position.qty) > EPS ? []
+  : [...Object.values(state.orders), ...Object.values(state.stash)].filter(o => o.market === market && o.role === 'exit')
+    .map(o => ({ type: 'order.autocancel', data: { id: o.id, reason: 'Position geschlossen' } }));
 
 // after a candle on bar `day`: expired orders are cancelled, line orders move to the line's value for the next day
 export function afterBar(state, market, day) {
