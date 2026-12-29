@@ -25,3 +25,24 @@ WASDE 2010–2016 gibt es im Archiv nur als PDF. `build_events.py` liest dafür 
 erzeugt am 2026-12-29 mit `pdftotext -layout` (graphics/poppler-utils, danach wieder entfernt). Gegenprobe: Der Vormonatswert
 jedes Berichts stimmt mit dem Bericht davor überein (322 Berichte ab 2000). Mitteilungen ohne Tabellen und unveränderte
 Neuausgaben werden ausgelassen; 28.10.2008 ist eine außerplanmäßige Korrektur.
+
+## Eigene Seite auf n1h01 (Jail `swaplines`)
+
+| Datei | Zweck |
+|---|---|
+| `site.sh` | legt Seite und Daten nach `/usr/local/www/swaplines/v-<Zeit>` und schaltet `current` um; die vorige Fassung bleibt liegen |
+| `jail/nginx.conf` | nginx im Jail, liefert nur Dateien aus |
+
+Zugriff nur über einen SSH-Tunnel: `ssh -p 55022 -L 8080:10.0.182.173:80 <Benutzer>@n1h01`, dann `http://localhost:8080`. Ohne `localhost`
+oder HTTPS verweigert der Browser die Prüfsummen des UAT. UAT-Konten liegen dort im Browser, nicht auf dem Server.
+`cot_net.json` liegt in `~/swapdata/cot/pub` (am 2026-12-29 aus dem Artefakt geholt).
+
+So wurde der Jail angelegt (2026-12-29, Start beim Booten über `bastille_enable=YES`):
+
+    bastille bootstrap 15.1-RELEASE
+    install -d -o claude -g claude /usr/local/www/swaplines && sh pipeline/site.sh
+    bastille create swaplines 15.1-RELEASE 10.0.182.173 bastille0
+    bastille mount swaplines /usr/local/www/swaplines /usr/local/www/swaplines nullfs ro 0 0
+    pkg -r /usr/local/bastille/jails/swaplines/root -o REPOS_DIR=/usr/local/etc/pkg/repos install -r o0_wtf nginx-lite
+    cp pipeline/jail/nginx.conf /usr/local/bastille/jails/swaplines/root/usr/local/etc/nginx/nginx.conf
+    bastille sysrc swaplines nginx_enable=YES && bastille restart swaplines
