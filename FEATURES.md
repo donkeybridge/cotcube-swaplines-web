@@ -82,6 +82,25 @@ Offen: Gaps, Limit-Tage, schnelle Märkte, Teilausführungen.
 ### VI im UAT?
 Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brauchbar. Offen, ob VI im UAT angeboten wird.
 
+## Signale
+
+### Chartfiguren als Signal (2026-12-29)
+Japanische Kerzenmuster (gelten an einem Tag) und amerikanische Chartfiguren (gelten über einen Zeitraum) sollen als
+Signal zählen, wenn ihre Konstellation erfüllt ist. Gebaut als austauschbare Regeln wie Bruch und Stop
+(uat/core/rules.mjs, neue Art „signal“ mit Parametern); eine Regel sieht nur heute und die Vergangenheit.
+- Ergebnis je Figur: Name, Richtung, von–bis, Auslöser (Preis), Punkt, an dem sie ungültig wird (= Vorschlag Schutz-Stop)
+- Kerzen: Hammer / Hanging Man, Shooting Star / Inverted Hammer, Doji, Engulfing, Harami, Piercing / Dark Cloud,
+  Morning / Evening Star, Three White Soldiers / Black Crows, Marubozu, Tweezer
+- Figuren: 1-2-3 (auch auf mehreren Ebenen), Doppel- und Dreifachtop/-boden, Schulter-Kopf-Schulter, Dreiecke, Keile,
+  Flaggen, Rechteck, Cup and Handle; dazu Innen- und Außenstab, NR7, Kurslücken
+- Dreiecke, Keile und Rechtecke lassen sich aus vorhandenen Swaplines ableiten (Schere)
+- Figur gilt erst am Tag, an dem sie erkennbar ist (Wendepunkte brauchen Folgekerzen): kein Vorgriff
+- jede Figur einzeln gegen Zufall in gleicher Trendrichtung messen, Zusammentreffen (Figur an einer Swapline) getrennt
+
+### Trades halten und abstoßen (Auswertung 2026-12-29)
+3.183 Ausbrüche in Richtung 200-Tage-Trend: nach 5 Tagen im Minus raus und sonst mit festem Stop halten +0,25 R, Stab
+für Stab +0,04 R. Gegen zufällige Einstiege in gleicher Trendrichtung kein Vorsprung. Kandidat für eine Ausstiegsregel.
+
 ## Swaplines
 
 ### Bruchregel (umgesetzt 2026-12-29)
