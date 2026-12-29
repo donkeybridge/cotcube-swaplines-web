@@ -56,6 +56,15 @@ Entschieden (2026-12-27): Für das UAT werden die Marktdaten für alle Märkte e
 vorgehalten (Termine und Werte). Für den Live-Betrieb wird das anders gebaut.
 Gehört zum Berater (Phase 8); die Ankündigung im Spielleiter-Banner kann früher kommen.
 
+### Unvorhergesehene Ereignisse: Hurrikane und Co. (2026-12-29)
+Neben den Terminen auch ungeplante Ereignisse als Handelsereignisse vorhalten (Datum, wie damals bekannt), im Spiel
+melden und als Signal/Filter auswerten wie COT.
+- Hurrikane: NOAA HURDAT2 (Zugbahnen ab 1851, aber nachträglich bereinigt) und NHC-Advisory-Archiv (Meldungen und
+  Prognosen wie damals veröffentlicht, ab ca. 1998). Märkte: NG, CL, HO, RB (Golf: Förderung, Raffinerien),
+  OJ (Florida), CT, SB, Getreide-Export über Golfhäfen.
+- weitere: Frost (KC Brasilien, OJ Florida), Dürre, OPEC-Überraschungen, Kriege, Streiks, Pandemie.
+Achtung Vorgriff: für das Spiel nur, was am Spieltag bekannt war (Advisories statt Best Track).
+
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
 Vorschlag:
