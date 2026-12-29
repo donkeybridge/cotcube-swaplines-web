@@ -10,7 +10,7 @@ import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, list
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
 import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
-import { placeOrder, cancelOrder, modifyOrder, planRoll } from './uat/core/orders.mjs';
+import { placeOrder, cancelOrder, modifyOrder, planRoll, setAutoExit } from './uat/core/orders.mjs';
 import { riskSize, trades, stats } from './uat/core/trades.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
 import { dbStore } from './uat/core/dbstore.mjs';
@@ -373,6 +373,13 @@ async function showSession(id) {
       await persist([...events, await planRoll(events, await replay(events), { market, on, now: clock(), holidays: hs })]); await tick(true);
     } catch (e) { orderNote.textContent = `Nicht gerollt: ${e.message}`; }
   }
+  async function autoExit(on) {
+    try {
+      onlyToday();
+      await persist([...events, ...await setAutoExit(events, await replay(events), { market: cur, on, ...mkMap[cur], now: clock(), holidays: hs })]);
+      orderNote.textContent = on ? 'Auto-Ausstieg an: Der Stop folgt jeder Kerze.' : 'Auto-Ausstieg aus: Der Stop bleibt, wo er ist.'; await tick(true);
+    } catch (e) { orderNote.textContent = `Nicht geändert: ${e.message}`; }
+  }
   const orderText = o => `${o.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(o.qty)} ${TYPE_TXT[o.type] ?? o.type}` +
     (o.price != null && o.type !== 'market' ? ` ${num(o.price, mks[o.market].dec ?? 2)}` : '') + (o.type === 'stopLimit' ? ` Limit ${num(o.limit, mks[o.market].dec ?? 2)}` : '') +
     (o.triggered ? ' (ausgelöst)' : '') + (o.oco ? ' · OCO' : '') + (o.parent ? ' · Schutz-Stop' : o.role === 'exit' ? ' · Ausstieg' : ' · Einstieg') +
@@ -385,7 +392,11 @@ async function showSession(id) {
     f.valid.querySelector('option[value="contract"]').textContent = left != null ? `bis Kontraktende (noch ${left} Handelstage)` : 'bis Kontraktende';
     const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
     if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
+    const leg = v.legs.find(l => l.market === cur), auto = leg.autoExit;
     orderList.replaceChildren(...[
+      leg.position.qty ? h('p', { class: 'help' }, h('button', { class: 'chip', 'aria-pressed': String(!!auto), disabled: off || auto === 'contract', onclick: () => serial(() => autoExit(!auto)) }, 'Auto-Ausstieg (Stab für Stab)'), ' ',
+        auto === 'contract' ? 'läuft, weil der Kontrakt endet. Mit „Rollen“ oben geht der Stop zurück an seinen alten Platz.'
+          : 'zieht den Stop nach jeder Kerze an ihr Tief (long) oder Hoch (short). Innenstäbe zählen nicht, zurück geht er nie.') : null,
       mine.length ? h('ul', {}, mine.map(o => {
         const pin = ['limit', 'stop', 'stopLimit'].includes(o.type) ? h('input', { type: 'number', step: 'any', value: o.price, 'aria-label': 'neuer Preis', class: 'uat-px' }) : null;
         return h('li', {}, orderText(o), ' ', pin, pin ? h('button', { class: 'chip', disabled: off, onclick: () => { const px = +pin.value; serial(() => modify(o.id, px)); } }, 'Preis ändern') : null, ' ',
@@ -517,7 +528,8 @@ async function showSession(id) {
       const when = l.rollIn === 1 ? 'mit der nächsten Kerze' : `in ${l.rollIn} Handelstagen`;
       notes.push(h('p', { class: `uat-note gm${l.rollPlanned ? '' : ' call'}` }, h('b', {}, `Spielleiter (${marketName(l.market)}): `),
         l.rollPlanned ? `Der Kontrakt endet ${when}. Deine Position wird dann gerollt, der Schutz-Stop geht mit. `
-          : `Der Kontrakt endet ${when}. Rollst du nicht, wird deine Position (${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}) zum letzten Schlusskurs geschlossen. `,
+          : `Der Kontrakt endet ${when}. Rollst du nicht, wird deine Position (${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}) ` +
+            (l.autoExit ? 'geschlossen: Der Auto-Ausstieg läuft, der Stop folgt jeder Kerze, spätestens der letzte Schlusskurs gilt. ' : 'geschlossen: in den letzten 3 Tagen Stab für Stab, spätestens zum letzten Schlusskurs. '),
         h('button', { class: 'chip', disabled: v.locked || look > 0, onclick: () => serial(() => roll(l.market, !l.rollPlanned)) }, l.rollPlanned ? 'Doch nicht rollen' : 'Rollen')));
     }
     banner.replaceChildren(...notes);
@@ -615,9 +627,10 @@ function eventText(e) {
         (e.data.protect != null ? `, Schutz-Stop ${num(e.data.protect)}` : '') +
         (e.data.sizing && Math.abs(e.data.sizing.suggested - e.data.qty) > 1e-9 ? ` (Vorschlag für ${e.data.sizing.pct} %: ${num(e.data.sizing.suggested)})` : '');
     case 'roll.plan': return `${m}${e.data.on ? 'wird am Kontraktende gerollt' : 'wird doch nicht gerollt'}`;
+    case 'exit.auto': return `${m}Auto-Ausstieg ${e.data.on ? 'an' : 'aus'}`;
     case 'position.roll': return `${m}in den neuen Kontrakt gerollt zu ${num(e.data.price)} (Gebühr ${num(e.data.fee)} $)`;
     case 'order.cancel': return `Order ${e.data.id} gelöscht (${e.data.reason ?? ''})`;
-    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert${e.data.price != null ? ' auf ' + num(e.data.price) : ''}`;
+    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : e.data.trail ? `Schutz-Stop ${e.data.id} nachgezogen auf ${num(e.data.price)} (Stab für Stab${e.data.trail === 'contract' ? ', Kontrakt endet' : ''})` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert${e.data.price != null ? ' auf ' + num(e.data.price) : ''}`;
     case 'checkpoint': return 'Kontrollpunkt';
     default: return e.type;
   }

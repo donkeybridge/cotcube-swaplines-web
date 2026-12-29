@@ -21,8 +21,15 @@ holt die nächste Kerze aller Märkte, ohne Sperrzeit. Zurück geht es nie; das 
 Ansicht. Echtzeit-Konten lehnen `step` ab. Ausstiege schließen höchstens die offene Position; ist der Markt flach,
 enden seine übrigen Ausstiegsorders (`order.autocancel`, „Position geschlossen“).
 
+Kontraktende mit offener Position: ab 5 Kerzen vorher Alarm (`rollIn`). Gerollt wird nur auf Entscheidung des Spielers
+(`roll.plan`, dann `position.roll` zum letzten Schlusskurs: Trade, 1 R und Schutz-Stop bleiben, zwei Gebühren, jeder
+Kontrakt rechnet mit seinem Faktor). Ohne Entscheidung läuft in den letzten 3 Kerzen der Auto-Ausstieg, spätestens zum
+letzten Schlusskurs wird geschlossen. Auto-Ausstieg „Stab für Stab“ (`exit.auto`, `trailStop`): Stop 1 Tick hinter der
+letzten Kerze, die kein Innenstab ist, nur in Richtung Kurs; je Position einschaltbar.
+
 Ereignistypen: `session.start`, `order.place`, `order.modify`, `order.cancel`, `order.stash`, `order.restore`,
-`order.autocancel` (Spielleiter vor der Pause), `fill`, `day.settle`, `pause.skip`, `ruleset.change`, `checkpoint`.
+`order.autocancel` (Spielleiter vor der Pause), `fill`, `day.settle`, `pause.skip`, `ruleset.change`, `checkpoint`,
+`margin.call`, `margin.clear`, `roll.plan`, `position.roll`, `exit.auto`.
 
 Hash = SHA-256(Hash des Vorgängers + kanonisches Ereignis ohne `hash`). Ein bearbeitetes, entferntes, vertauschtes
 oder eingefügtes Ereignis bricht die Kette ab dieser Stelle.

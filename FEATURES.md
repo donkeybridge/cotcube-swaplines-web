@@ -11,14 +11,12 @@ protokolliert. Trade = flach bis flach je Markt; Nachkauf gehört zum Trade, 1 R
 Kennzahlen: Erwartungswert, SQN (n bis 100), Trefferquote, ⌀ Gewinn/Verlust in R, größter Drawdown in R,
 Verteilung der R-Vielfachen als Bild; Signale ohne Einstieg getrennt. Live-Kriterium: SQN ≥ 2,5 nach 100 Trades.
 
-### Positionen bewusst rollen (2026-12-28)
-Orders enden schon mit ihrem Kontrakt (umgesetzt). Positionen sollen ebenso bewusst gerollt werden, statt mit der
-durchlaufenden Kursreihe stillschweigend mitzulaufen:
-- vor dem Kontraktwechsel Hinweis im Konto (Resttage), am Wechsel ohne Rollen: Position schließen oder Regel festlegen
-- Rollen als eigene Aktion: alter Kontrakt raus, neuer rein, Kosten (Gebühr beider Seiten) und Preisabstand im Protokoll
-- **Stop-Abstand:** ein Schutz-Stop vom alten Kontrakt bedeutet im neuen einen anderen Kurs (Preisabstand zwischen den
-  Kontrakten). Darauf hinweisen, sobald es relevant wird: beim Rollen einer Position, die einen Stop hatte, oder wenn
-  eine Ausstiegsorder mit dem Kontrakt endet, während die Position bleibt
+### Positionen bewusst rollen (2026-12-28, umgesetzt 2026-12-29)
+Alarm ab 5 Kerzen vor Kontraktende, Knopf „Rollen“, nie automatisch; sonst letzte 3 Tage Stab für Stab, spätestens
+letzter Schlusskurs. Nachgerechnet an 5.805 Kontraktwechseln (43 Märkte, long und short, in Tagesspannen): Stab für Stab
+ist im Schnitt gleich gut wie der letzte Schlusskurs (+0,02 ± 0,05), die schlechtesten 5 % verbessern sich von −2,0 auf
+−0,9, die besten 5 % sinken von 2,0 auf 1,8. Offen: Einstieg, der erst am letzten Tag des Kontrakts füllt, wird am
+selben Abend geschlossen (Warnung im Ticket).
 
 ### Live: Spieldatum = echtes Datum (2026-12-28)
 Erreicht ein Markt eines Kontos das Ende der Daten (Spieldatum = echtes Datum, Handel gegen Live-Daten), gibt es an

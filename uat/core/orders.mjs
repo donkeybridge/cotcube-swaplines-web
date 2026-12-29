@@ -162,6 +162,44 @@ export function rollBetween(bars, rolls, i, j) {
   return rolls.some(r => r[0] > a && r[0] <= b);
 }
 
+// automatic exit bar by bar ("Stab für Stab"): the reference bar is the last one that is not an inside bar; the stop of
+// a long lies one tick below its low (short: above its high) and only ever moves towards the price.
+export function trailStop(bars, i, side, tick = 0) {
+  let k = Math.max(0, i - 60), ref = bars[k];
+  for (k++; k <= i; k++) if (!(bars[k].h <= ref.h && bars[k].l >= ref.l)) ref = bars[k];
+  return side === 'long' ? ref.l - tick : ref.h + tick;
+}
+// is the market on automatic exit after bar `day`? 'user' (switched on) or 'contract' (the last EXIT_DAYS candles of the
+// contract without the decision to roll), else null
+export const EXIT_DAYS = 3;
+export function autoExitReason(state, market, bars, rolls) {
+  const leg = state.legs[market];
+  if (!leg.position.qty) return null;
+  if (state.autoExit?.[market]) return 'user';
+  if (state.rollPlan?.[market] || leg.day + 1 >= bars.length || !(rolls ?? []).some(r => r[0] > bars[leg.day + 1].d)) return null;
+  return candlesToContractEnd(bars, rolls, leg.day) <= EXIT_DAYS ? 'contract' : null;
+}
+// what the automatic exit does after a candle: tighten the protective stops, or place one when the position has none
+export function autoExitSteps(state, market, bars, rolls) {
+  const why = autoExitReason(state, market, bars, rolls), leg = state.legs[market], q = leg.position.qty;
+  if (!why) return [];
+  const long = q > 0, px = trailStop(bars, leg.day, long ? 'long' : 'short', leg.tick ?? 0);
+  const stops = Object.values(state.orders).filter(o => o.market === market && o.auto && o.role === 'exit' && o.type === 'stop');
+  if (!stops.length) return px > 0 ? [{ type: 'order.place', data: { id: `${market}-${leg.day}-s`, market, side: long ? 'sell' : 'buy', type: 'stop', price: px, qty: Math.abs(q),
+    role: 'exit', parent: 'auto', auto: true, validity: { days: null }, placedDay: leg.day, expires: null } }] : [];
+  return stops.filter(o => long ? px > o.price + EPS : px < o.price - EPS)
+    .map(o => ({ type: 'order.modify', data: { id: o.id, price: px, auto: true, trail: why, ...(why === 'contract' ? { before: o.before ?? o.price } : {}) } }));
+}
+// the player switches the automatic exit on or off; switched on it works at once. Returns the new events.
+export async function setAutoExit(events, state, { market, on, bars, rolls, now, holidays = [] }) {
+  if (isOrderLocked(state, now, { holidays })) throw new Error('Orderänderung gesperrt (15:30–22:30)');
+  if (!state.legs[market]?.position.qty) throw new Error(`Keine Position in ${market}`);
+  const base = { session: events[0].session, ts: now.toISOString() }, ev = [...events];
+  ev.push(await append(ev, { ...base, type: 'exit.auto', data: { market, on: !!on } }));
+  if (on) for (const x of autoExitSteps({ ...state, autoExit: { ...state.autoExit, [market]: true } }, market, bars, rolls)) ev.push(await append(ev, { ...base, ...x }));
+  return ev.slice(events.length);
+}
+
 // the last candle before a roll, at its close. An open position is only rolled when the player has decided so (costs:
 // fee out and in; its protective stop goes along), else it is closed. Every other order of the market, standing or
 // parked, ends with its contract. bar: { c, f }.

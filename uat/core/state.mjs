@@ -30,7 +30,7 @@ export function apply(s, ev) {
     case 'order.place': legOf(s, d.market); s.orders[d.id] = { ...d }; break;
     case 'order.modify': {
       const { id, ...rest } = d;
-      if (s.orders[id]) Object.assign(s.orders[id], rest); else if (s.stash[id]) Object.assign(s.stash[id], rest);
+      if (s.orders[id]) { if (!d.auto && d.price != null) delete s.orders[id].before; Object.assign(s.orders[id], rest); } else if (s.stash[id]) Object.assign(s.stash[id], rest);
       break;
     }
     case 'order.cancel': delete s.orders[d.id]; break;
@@ -49,7 +49,7 @@ export function apply(s, ev) {
         if (Math.abs(q) < EPS) { p.qty = 0; p.avg = 0; }
         else if (Math.sign(q) !== Math.sign(p.qty)) { p.qty = q; p.avg = d.price; }
         else p.qty = q;
-        if (!p.qty && s.rollPlan) delete s.rollPlan[d.market];
+        if (!p.qty) { if (s.rollPlan) delete s.rollPlan[d.market]; if (s.autoExit) delete s.autoExit[d.market]; }
       }
       s.cash -= d.fee;
       const o = d.orderId != null ? s.orders[d.orderId] : null;
@@ -59,7 +59,16 @@ export function apply(s, ev) {
     case 'day.settle': { const leg = legOf(s, d.market); leg.day = d.i; leg.mark = d.bar.c; leg.factor = d.bar.f ?? null; break; }
     case 'pause.skip': legOf(s, d.market).day = d.to; break;
     // the player's decision to roll at the contract end (on: false takes it back)
-    case 'roll.plan': legOf(s, d.market); s.rollPlan ??= {}; if (d.on) s.rollPlan[d.market] = true; else delete s.rollPlan[d.market]; break;
+    // rolling puts a stop that was only tightened because of the contract end (`before`) back where it was
+    case 'roll.plan':
+      legOf(s, d.market); s.rollPlan ??= {};
+      if (d.on) {
+        s.rollPlan[d.market] = true;
+        for (const o of Object.values(s.orders)) if (o.market === d.market && o.before != null) { o.price = o.before; delete o.before; }
+      } else delete s.rollPlan[d.market];
+      break;
+    // automatic exit bar by bar for the open position, on or off
+    case 'exit.auto': legOf(s, d.market); s.autoExit ??= {}; if (d.on) s.autoExit[d.market] = true; else delete s.autoExit[d.market]; break;
     // out of the old contract and into the new one at the last close: the P&L so far is realised with the old factor
     case 'position.roll': {
       const leg = legOf(s, d.market), p = leg.position;
