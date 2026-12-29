@@ -5,12 +5,14 @@
 // counting back from today; a list of sessions in the store. All rules are parameters pinned in session.start.
 import { append, verifyChain } from './log.mjs';
 import { apply, replay, equity, margin, checkpointDue, checkpointEvent } from './state.mjs';
-import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, prevTradingDay } from './calendar.mjs';
+import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, prevTradingDay, nextRollover } from './calendar.mjs';
 import { holidays as holidaysOf } from './holidays.mjs';
 import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.mjs';
 import { upcast } from './migrate.mjs';
-import { processBar, afterBar, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
+import { STOP_DEFAULT } from './rules.mjs';
+import { processBar, afterBar, exitsWhenFlat, autoExitSteps, autoExitReason, exitRule, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
 
+export const ROLL_ALARM = 5; // candles before the contract end from which an open position raises the roll alarm
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
 
 export const DEFAULT_PARAMS = {
@@ -20,6 +22,7 @@ export const DEFAULT_PARAMS = {
   fee: 2.5,                                               // USD per contract and side
   range: { from: '2015-01-01', to: '2025-12-31' },
   history: HISTORY,
+  exits: { days: 3, rule: STOP_DEFAULT },                 // automatic exit: last days of a contract, stop rule (rules.mjs)
 };
 
 // candidate start days: HISTORY bars before, not the last bar, not in the pause, inside the range; a market whose
@@ -99,7 +102,7 @@ export async function sync(events, { markets, now }) {
   const settled = m => ev.filter(e => e.type === 'day.settle' && (e.data.market ?? legs[0].market) === m).length;
   const done = Math.max(0, ...legs.map(l => settled(l.market)));
   for (let k = done; k < times.length; k++) {
-    const ts = times[k].toISOString(), pending = s.marginCall, opens = {};
+    const ts = times[k].toISOString(), pending = s.marginCall, opens = {}, factors = {};
     for (const l of legs) {
       const bars = markets[l.market].bars, leg = s.legs[l.market], { i, skipped } = advanceHistoric(bars, leg.day, 1);
       if (i === leg.day) continue; // end of data for this market
@@ -107,22 +110,27 @@ export async function sync(events, { markets, now }) {
         for (const o of Object.values(s.orders)) if (o.market === l.market && o.role === 'entry') await add(ts, 'order.autocancel', { id: o.id, reason: 'Spielpause' });
         await add(ts, 'pause.skip', { market: l.market, from: skipped[0], to: skipped.at(-1) });
       }
-      const b = bars[i];
-      opens[l.market] = b.o;
+      const b = { ...bars[i], f: factorOn(markets[l.market].rolls, bars[i].d) };
+      opens[l.market] = b.o; factors[l.market] = b.f;
       // standing orders of this market against the new bar, then the candle, then expiry and line orders
-      for (const x of processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
-      await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: factorOn(markets[l.market].rolls, b.d) } });
+      const hits = processBar(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee });
+      for (const x of hits) await add(ts, x.type, x.data);
+      if (hits.some(x => x.type === 'fill')) for (const x of exitsWhenFlat(s, l.market)) await add(ts, x.type, x.data);
+      await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: b.f } });
       for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
-      // last candle of the contract: whatever still stands ends with it (orders are rolled consciously)
+      // automatic exit: stop to the last bar (switched on by the player, or in the last candles of the contract)
+      for (const x of autoExitSteps(s, l.market, bars, markets[l.market].rolls)) await add(ts, x.type, x.data);
+      // last candle of the contract: whatever still stands ends with it (positions and orders are rolled consciously)
       const n = advanceHistoric(bars, i, 1).i;
-      if (rollBetween(bars, markets[l.market].rolls, i, n)) for (const x of contractEnds(s, l.market)) await add(ts, x.type, x.data);
+      if (rollBetween(bars, markets[l.market].rolls, i, n)) for (const x of contractEnds(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
     }
     if (pending) {
       const short = equity(s, opens) < margin(s, opens).maintenance;
       if (mode === 'immediate' || (mode === 'deadline' && short)) {
         for (const leg of Object.values(s.legs)) {
           const q = leg.position.qty;
-          if (q && opens[leg.market] != null) await add(ts, 'fill', { market: leg.market, orderId: null, side: q > 0 ? 'sell' : 'buy', qty: Math.abs(q), price: opens[leg.market], fee: 0, reason: 'margin' });
+          if (q && opens[leg.market] != null) await add(ts, 'fill', { market: leg.market, orderId: null, side: q > 0 ? 'sell' : 'buy', qty: Math.abs(q), price: opens[leg.market], f: factors[leg.market], fee: 0, reason: 'margin' });
+          if (q && opens[leg.market] != null) for (const x of exitsWhenFlat(s, leg.market)) await add(ts, x.type, x.data);
         }
         await add(ts, 'margin.clear', { reason: 'glattgestellt' });
       } else if (mode === 'deadline') await add(ts, 'margin.clear', { reason: 'Frist eingehalten' });
@@ -133,6 +141,20 @@ export async function sync(events, { markets, now }) {
     if (checkpointDue(ev, ts)) ev.push(await checkpointEvent(ev, ts));
   }
   return ev;
+}
+
+// Practice accounts (params.practice, pinned in session.start) run on their own clock: it stands at the last candle
+// (or the opening) and only moves when the next candle is asked for. Real-time accounts use the real time.
+export const isPractice = events => !!events[0]?.data?.params?.practice;
+export function sessionNow(events, real = new Date()) {
+  if (!isPractice(events)) return real;
+  return new Date((events.findLast(e => e.type === 'day.settle') ?? events[0]).ts);
+}
+// the next candle of all markets at once, only for practice accounts; there is no way back
+export async function step(events, { markets }) {
+  if (!isPractice(events)) throw new Error('Die nächste Kerze auf Knopfdruck gibt es nur im Übungskonto');
+  const now = sessionNow(events), hs = realHolidays(events[0].data.holidays, events[0].ts, now);
+  return sync(events, { markets, now: nextRollover(now, { holidays: hs }) });
 }
 
 // trading days until the first pause day within the next `look` bars (1 = the next candle is in the pause), or null
@@ -153,10 +175,15 @@ export function displayDates(bars, day, { now, holidays = [] }) {
 // what the session screen shows: per market the bars up to today with real dates; the account with margin
 export function sessionView(state, { markets, events, now }) {
   const start = upcast(events[0]), hs = realHolidays(start.data.holidays, start.ts, now);
+  // the dates count back from today, the same for every market: one list for the longest history, cut per market
+  const maxDay = Math.max(...start.data.legs.map(l => state.legs[l.market].day)), dates = displayDates(null, maxDay, { now, holidays: hs });
   const legs = start.data.legs.map(l => {
-    const bars = markets[l.market].bars, leg = state.legs[l.market], labels = displayDates(bars, leg.day, { now, holidays: hs });
-    return { market: l.market, position: { ...leg.position }, pauseIn: upcomingPause(bars, leg.day),
-      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: candlesToContractEnd(bars, markets[l.market].rolls, leg.day),
+    const bars = markets[l.market].bars, leg = state.legs[l.market], labels = dates.slice(maxDay - leg.day);
+    const left = candlesToContractEnd(bars, markets[l.market].rolls, leg.day), hasNext = !!markets[l.market].rolls?.some(r => r[0] > bars[Math.min(leg.day + 1, bars.length - 1)].d);
+    return { market: l.market, position: { ...leg.position }, exitRule: exitRule(state, l.market), rollPlanned: !!state.rollPlan?.[l.market], autoExit: autoExitReason(state, l.market, bars, markets[l.market].rolls),
+      rollIn: hasNext && leg.position.qty && left <= ROLL_ALARM ? left : null, pauseIn: upcomingPause(bars, leg.day),
+      factor: factorOn(markets[l.market].rolls, bars[leg.day].d),
+      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: left,
       bars: bars.slice(0, leg.day + 1).map((b, j) => ({ d: labels[j], o: b.o, h: b.h, l: b.l, c: b.c })) };
   });
   const eq = equity(state), m = margin(state);
@@ -164,7 +191,7 @@ export function sessionView(state, { markets, events, now }) {
     session: start.session, startCapital: start.data.startCapital, today: lastSettledDay(now, { holidays: hs }), legs,
     cash: state.cash, equity: eq, margin: { initial: m.initial, maintenance: m.maintenance, free: eq - m.initial },
     marginCall: state.marginCall, orders: Object.values(state.orders), stash: Object.values(state.stash),
-    locked: isOrderLocked(now, { holidays: hs }), ended: legs.every(l => l.ended),
+    practice: isPractice(events), locked: !isPractice(events) && isOrderLocked(now, { holidays: hs }), ended: legs.every(l => l.ended),
   };
 }
 
@@ -173,14 +200,16 @@ export async function listSessions(store) {
   return ((await store.get('sessions')) ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-// write the events into their month chunks, move the anchor to the last hash, keep the list entry
-export async function saveSession(store, anchorStore, events) {
+// write the events (from seq `from` on: only the months they touch) into their month chunks, move the anchor to the
+// last hash, keep the list entry
+export async function saveSession(store, anchorStore, events, { from = 0 } = {}) {
   const start = upcast(events[0]), id = start.session;
-  await saveEvents(store, events);
+  await saveEvents(store, from ? events.slice(from) : events);
   await setAnchor(anchorStore, id, events.at(-1).hash);
   const list = (await store.get('sessions')) ?? [];
   if (!list.some(x => x.id === id)) {
-    list.push({ id, markets: start.data.legs.map(l => l.market), startCapital: start.data.startCapital, startedAt: start.ts });
+    list.push({ id, markets: start.data.legs.map(l => l.market), startCapital: start.data.startCapital, startedAt: start.ts,
+      ...(start.data.params?.practice ? { practice: true } : {}) });
     await store.set('sessions', list);
   }
 }

@@ -11,14 +11,12 @@ protokolliert. Trade = flach bis flach je Markt; Nachkauf gehört zum Trade, 1 R
 Kennzahlen: Erwartungswert, SQN (n bis 100), Trefferquote, ⌀ Gewinn/Verlust in R, größter Drawdown in R,
 Verteilung der R-Vielfachen als Bild; Signale ohne Einstieg getrennt. Live-Kriterium: SQN ≥ 2,5 nach 100 Trades.
 
-### Positionen bewusst rollen (2026-12-28)
-Orders enden schon mit ihrem Kontrakt (umgesetzt). Positionen sollen ebenso bewusst gerollt werden, statt mit der
-durchlaufenden Kursreihe stillschweigend mitzulaufen:
-- vor dem Kontraktwechsel Hinweis im Konto (Resttage), am Wechsel ohne Rollen: Position schließen oder Regel festlegen
-- Rollen als eigene Aktion: alter Kontrakt raus, neuer rein, Kosten (Gebühr beider Seiten) und Preisabstand im Protokoll
-- **Stop-Abstand:** ein Schutz-Stop vom alten Kontrakt bedeutet im neuen einen anderen Kurs (Preisabstand zwischen den
-  Kontrakten). Darauf hinweisen, sobald es relevant wird: beim Rollen einer Position, die einen Stop hatte, oder wenn
-  eine Ausstiegsorder mit dem Kontrakt endet, während die Position bleibt
+### Positionen bewusst rollen (2026-12-28, umgesetzt 2026-12-29)
+Alarm ab 5 Kerzen vor Kontraktende, Knopf „Rollen“, nie automatisch; sonst letzte 3 Tage Stab für Stab, spätestens
+letzter Schlusskurs. Nachgerechnet an 5.805 Kontraktwechseln (43 Märkte, long und short, in Tagesspannen): Stab für Stab
+ist im Schnitt gleich gut wie der letzte Schlusskurs (+0,02 ± 0,05), die schlechtesten 5 % verbessern sich von −2,0 auf
+−0,9, die besten 5 % sinken von 2,0 auf 1,8. Offen: Einstieg, der erst am letzten Tag des Kontrakts füllt, wird am
+selben Abend geschlossen (Warnung im Ticket).
 
 ### Live: Spieldatum = echtes Datum (2026-12-28)
 Erreicht ein Markt eines Kontos das Ende der Daten (Spieldatum = echtes Datum, Handel gegen Live-Daten), gibt es an
@@ -84,13 +82,46 @@ Offen: Gaps, Limit-Tage, schnelle Märkte, Teilausführungen.
 ### VI im UAT?
 Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brauchbar. Offen, ob VI im UAT angeboten wird.
 
+## Signale
+
+### Chartfiguren als Signal (umgesetzt 2026-12-29)
+Japanische Kerzenmuster und amerikanische Chartfiguren zählen an dem Tag als Signal, an dem sie erkennbar sind.
+25 austauschbare Regeln (uat/core/patterns.mjs, Art „signal“ in rules.mjs), jede für long und gespiegelt für short; sie
+liefern Auslöser und Ungültig-Punkt. Anzeige in Chart und UAT über chart/figures.mjs, umschaltbar nach Gruppe, Größe und
+„nur an Swapline“. Wendepunkte auf drei Ebenen (ab 1,5 / 3 / 6 Tagesspannen).
+Messung (118.903 Einstiege, 43 Märkte; Einstieg am Auslöser binnen 5 Tagen, Stop am Ungültig-Punkt, höchstens 20 Tage,
+gegen Zufall in gleicher Trendlage mit gleich weitem Stop):
+- 1-2-3 mittel mit Einstieg waagerecht an 2: +0,10 R gegen Zufall (±0,06; n 1.695; bis 2014 +0,14, ab 2015 +0,06; long +0,11, short +0,09)
+- alle übrigen Figuren: kein belegter Unterschied; Dreieck an Swapline +0,13 (±0,11, n 834), nachträglich ausgesucht
+- NR7 und Doji: Ergebnis hängt davon ab, ob am Einstiegstag Tief oder Einstieg zuerst kam; mit Tageskerzen offen
+- an Swapline insgesamt 0,00 R gegen Zufall, abseits −0,06 (±0,05)
+Lesart des Users (2026-12-29): Einstieg beim Bruch der Linie ab Punkt 2; der Einstieg an 2 ist der Sonderfall der
+waagerechten Linie. Regel „123l“: Linie ab 2 über die tieferen Hochs, mindestens eine zweite Berührung, Bruch per
+Schlusskurs, wartende Linien mit Preis für morgen. Gemessen (n 14.235): klein −0,01, mittel +0,04 (±0,05), groß 0,00.
+Swapline unter bzw. über der Figur (höchstens ½ Tagesspanne hinter dem Auslöser): alle Figuren +0,09 (±0,07, n 3.200),
+ohne Linie −0,03 (±0,06, n 4.068); nur SKS +0,14 (±0,17, n 301). Warten auf den Bruch der Linie bringt nichts (−0,03).
+Zufallsdaten: „mit vielen Signalen“ (mindestens 4 von 6 Arten in 5 Kerzen) und „Figur mit Linie“. Viele Signale zugleich
+sind nicht besser als wenige (4 Arten +0,03 ±0,06, 5 Arten −0,05 ±0,19).
+Linien mit Figur (User 2026-12-29: „die SKS wertet die Swapline auf, der Einstieg ist über die Swapline“): Swaplines unter
+(short) bzw. über (long) einer Figur der letzten 20 Tage werden hervorgehoben, mit Figur und Linienpreis für morgen; der
+Stop der Figur spielt dafür keine Rolle (chart/figures.mjs `upgradedLines`). „Figur mit Linie“ springt auf den Abend vor
+dem ersten Schluss jenseits. Messung, Order an der Linie gegen Zufall: mit Figur +0,04 (±0,06, n 10.006), ohne +0,01
+(±0,05, n 11.445); Linie über 3 Monate mit Figur +0,08 (±0,06, n 5.008). Vorteil also nicht gesichert.
+Offen: Figur ins Ticket übernehmen; Grund des Trades im Protokoll festhalten.
+
+### Trades halten und abstoßen (Auswertung 2026-12-29)
+3.183 Ausbrüche in Richtung 200-Tage-Trend: nach 5 Tagen im Minus raus und sonst mit festem Stop halten +0,25 R, Stab
+für Stab +0,04 R. Gegen zufällige Einstiege in gleicher Trendrichtung kein Vorsprung. Kandidat für eine Ausstiegsregel.
+
 ## Swaplines
 
-### Bruchregel (entschieden 2026-12-29)
-Bruch = zwei Schlusskurse in Folge jenseits der Linie; Dochte dürfen durchstechen. Bisher endet eine Linie am ersten
-Bar jenseits der Linie (Docht reicht). Auswertung 43 Märkte: Fehlbrüche Docht 76 %, ein Schluss 65 %, zwei Schlüsse
-55 %, zwei Schlüsse besser in 43 von 43 Märkten. Umsetzung in bin/lines_merge.rb, danach alle v3-Dateien neu rechnen
-(nur der Ruby-Schritt) und hochladen. Offen: Deckel für die Dochttiefe.
+### Bruchregel (umgesetzt 2026-12-29)
+Bruch = zwei Schlusskurse in Folge jenseits von Linie + Toleranz, oder sofort ein Schluss ab ¾ Tagesspanne (20 Tage)
+jenseits der Linie; Dochte dürfen durchstechen. Grundlage: 25.715 erste Schlüsse in 43 Märkten, Fehlbruch (Schluss
+binnen 10 Tagen zurück) zwei Schlüsse 55 %, ein Schluss ab ¾ Tagesspanne 47 %, darunter 61–76 %.
+Austauschbare Regel mit Parametern (uat/core/rules.mjs, `addRule`), beim Laden angewendet; die v3-Dateien bleiben
+unverändert und halten den ersten Docht. Konten halten ihre Regel fest, ältere Konten die alte (Docht).
+Offen: Deckel für die Dochttiefe (wäre eine weitere Regel).
 
 ### Fächer anzeigen
 Linien derselben Seite durch dieselben Punkte = ein Fächer (Technik fertig: groupFans in chart/core.mjs, getestet).

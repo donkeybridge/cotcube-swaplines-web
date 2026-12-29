@@ -32,6 +32,9 @@
   .chip.fav { font-size: 15px; padding: 3px 9px; }
   .chip.fav[aria-pressed="true"] { background: var(--surface); color: #d9a400; border-color: #d9a400; }
   .setgrid { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; margin: 8px 0; font-size: 12px; }
+  #set-brk { display: grid; gap: 4px; }
+  #set-brk select { font: 12px var(--sans); padding: 3px 4px; min-width: 0; }
+  #set-brk label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .setgrid input[type=number] { width: 5.5em; font: 12px var(--mono); padding: 3px 4px; border: 1px solid var(--grid); border-radius: 4px; background: var(--surface); color: var(--ink); }
   .setnote { font-size: 12px; color: var(--ink-3); margin: 6px 0 0; min-height: 1em; }
   .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -107,6 +110,12 @@
 .uat-ticket input, .uat-ticket select { font: 500 14px var(--sans); padding: 6px 8px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); width: 9em; }
 .uat-orders ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
 .uat-orders li { margin: 3px 0; }
+.uat-px { font: 500 13px var(--sans); padding: 3px 6px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); width: 7em; }
+.uat-size[hidden] { display: none; }
+.uat-hist { display: block; width: 100%; max-width: 420px; margin: 8px 0; color: var(--ink-3); }
+.uat-trades { border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+.uat-trades th, .uat-trades td { padding: 3px 10px 3px 0; text-align: left; border-bottom: 1px solid var(--grid); }
+.uat-trades td.num { text-align: right; font-variant-numeric: tabular-nums; }
 canvas.uat-cv.marking { cursor: crosshair; }
 .uat-new { max-width: 420px; }
 .uat-new input, .uat-new select { font: 500 13px var(--sans); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); }
@@ -152,6 +161,8 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <button class="chip" id="asof-rand" title="Zufälliger Stichtag 2015–2025">Zufallsdatum</button>
         <button class="chip" id="asof-signal" title="Zufälliger Tag 2015–2025, an dem der Kurs in die Nähe einer starken Linie kommt (fallender Widerstand oder steigende Unterstützung, mindestens 3 Monate alt; Nähe = halbe durchschnittliche Tagesspanne); aktuelle Toleranz, Deviation und min_ratio">Zufallsdatum mit Signal</button>
         <button class="chip" id="asof-scissor" title="Zufälliger Tag 2015–2025 mit einer Schere: fallender Widerstand über und steigende Unterstützung unter dem Kurs, beide mindestens 20 Handelstage lang und ungebrochen, sie treffen sich in den nächsten 20 Handelstagen; aktuelle Toleranz, Linienart und min_ratio">Zufallsdatum mit Scherensignal</button>
+        <button class="chip" id="asof-dense" title="Zufälliger Tag 2015–2025, an dem in den letzten 5 Kerzen mindestens 4 verschiedene Arten von Signalen in dieselbe Richtung zeigen: Trendlinie, Schere, 1-2-3, Chartfigur, Kerzenmuster, COT">Zufallsdatum mit vielen Signalen</button>
+        <button class="chip" id="asof-figline" title="Zufälliger Tag 2015–2025, der Abend vor dem Bruch einer Swapline, unter (short) oder über (long) der in den letzten 20 Tagen eine Chartfigur entstanden ist (Schulter-Kopf-Schulter, Doppeltop, Dreieck …, jede Größe). Die Linie wird markiert.">Zufallsdatum: Figur mit Linie</button>
         <button class="chip" id="asof-prev" title="Pfeil links">− 1 Tag</button>
         <button class="chip" id="asof-next" title="Pfeil rechts">+ 1 Tag</button>
         <button class="chip" id="asof-off">aus</button>
@@ -159,6 +170,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
       <div class="chips">
         <button class="chip" id="asof-future" aria-pressed="false">Kurs danach zeigen</button>
         <button class="chip" id="pin-mode" aria-pressed="false">Markieren</button>
+        <button class="chip" id="tip-on" aria-pressed="true" title="Linke Umschalttaste: Infokasten an der Maus aus und ein">Infokasten</button>
         <button class="chip" id="pin-clear" hidden>Markierungen aufheben</button>
       </div>
       <output id="asof-out" class="asof"></output>
@@ -182,6 +194,11 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <button class="chip" data-cot="55" aria-pressed="false">55 Wochen</button>
         <button class="chip" data-cot="156" aria-pressed="false">156 Wochen</button>
       </div>
+    </div>
+
+    <div class="pgroup" role="group" aria-label="Chartfiguren" title="Kerzenmuster und Chartfiguren an dem Tag, an dem sie erkennbar sind. Grün unter der Kerze: long, rot über der Kerze: short. Unterstrichen: an einer Swapline. Maus auf die Kerze: Name, Einstieg und Punkt, an dem die Figur ungültig wird.">
+      <span class="plabel">Chartfiguren</span>
+      <div class="chips" id="figs"></div>
     </div>
 
     <div class="pgroup" role="group" aria-label="Seite">
@@ -239,6 +256,8 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <span><input type="number" id="set-sig-a" min="20" step="5"> / <input type="number" id="set-sig-b" min="0" step="5"></span>
         <label for="set-near">Nähe (Anteil der Tagesspanne)</label>
         <span><input type="number" id="set-near" min="0.05" max="3" step="0.05"></span>
+        <span>Bruch einer Linie</span>
+        <span id="set-brk"></span>
         <label for="set-week">Wochenkerzen ab / Monatskerzen ab (Tage im Ausschnitt)</label>
         <span><input type="number" id="set-week" min="60" step="10"> / <input type="number" id="set-month" min="120" step="50"></span>
         <label for="set-ret">Märkte im Speicher</label>
@@ -259,7 +278,7 @@ canvas.uat-cv.marking { cursor: crosshair; }
         Durchgezogen bis zur letzten Berührung, gestrichelt bis zum ersten Bruch (×) oder 30 Tage weiter.
         Im Stichtag-Modus erscheinen nur Linien, die an diesem Tag bekannt und ungebrochen sind.
         Gepunktete senkrechte Linien markieren den Wechsel auf den nächsten Kontrakt (Rollen), oben steht der neue Kontrakt.</p>
-      <p>Mausrad zoomt, Ziehen verschiebt (waagerecht und senkrecht), Doppelklick zeigt wieder alles, Pfeiltasten verschieben den Stichtag.
+      <p>Mausrad zoomt, Ziehen verschiebt (waagerecht und senkrecht), Doppelklick zeigt wieder alles, Pfeiltasten verschieben den Stichtag, die linke Umschalttaste schaltet den Infokasten an der Maus aus und ein.
         Mit „Markieren“ an hebt ein Klick auf eine Linie oder Tabellenzeile sie hervor, ein zweiter Klick nimmt die Markierung zurück.</p>
     </details>
   </aside>

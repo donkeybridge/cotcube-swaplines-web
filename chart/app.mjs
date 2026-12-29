@@ -1,17 +1,21 @@
 // Chart page: UI on top of core.mjs. Data per market and tolerance is fetched lazily (v2 files, inflated in a
 // worker), kept in LRU caches with a fixed size, and only lines that cross the visible box are prepared and drawn.
 import {
-  decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, createCache, loadSettings, saveSettings,
+  decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, denseDays, createCache, loadSettings, saveSettings,
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
+import { figureLayer, drawFigures, figText, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
+import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tips: true,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
+try { settings.brk = ruleSpec('break', settings.brk); } catch { settings.brk = BREAK_DEFAULT; } // e.g. a rule that no longer exists
+settings.figs = cleanFigs(settings.figs);
 const persist = () => saveSettings(storage, settings);
 
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
@@ -31,7 +35,8 @@ const curDev = DEV;
 const tolsOf = (space = curSpace) => MK?.tol?.[space] ?? [];
 const curTolOf = () => tolsOf()[curLevel];
 const tolText = (t = curTolOf()) => t == null ? '–' : curSpace === 'log' ? `${num(t, 3)} %` : `${t} Ticks = ${num(t * TICK)}`;
-let curSet = null, curRaw = [];
+let curSet = null, curRaw = [], figures = null; // figures: chart figures of the current market
+const figOpt = () => ({ ratio: sel.ratio, near: settings.near, last: lastBar() });
 let asOf = null, showFuture = false, pinMode = false;
 const pinned = new Set(), pendingPins = new Set();
 let hover = null, activeRow = null, mouse = null, lastVis = [], byKey = new Map();
@@ -71,12 +76,14 @@ let marketCache, setCache;
 function makeCaches() {
   marketCache = createCache({ limit: Math.max(1, settings.retention), load: sym => fetchJSON(`market_${sym}.json`) });
   setCache = createCache({ limit: Math.max(3, settings.retention * 3), load: key => {
-    const [sym, space, tol] = key.split('|');
-    return fetchSet(`v3/lines_${sym}_${space}.txt`, tol).then(set => ({ set, raw: null, space }));
+    // the file holds the first wick beyond the line; the break rule decides from there on (rules.mjs)
+    const [sym, space, tol, rule] = key.split('|');
+    return Promise.all([fetchSet(`v3/lines_${sym}_${space}.txt`, tol), marketCache.get(sym)]).then(([set, mk]) => ({
+      set: set && applyBreaks(set, JSON.parse(rule), { bars: mk.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c })), tick: mk.tick, space, tol: +tol }), raw: null, space }));
   } });
 }
 makeCaches();
-const setKey = (sym = curSym, space = curSpace, tol = curTolOf()) => `${sym}|${space}|${tol}`;
+const setKey = (sym = curSym, space = curSpace, tol = curTolOf()) => `${sym}|${space}|${tol}|${JSON.stringify(settings.brk)}`;
 
 // ---- canvas -------------------------------------------------------------------------------------------------
 const cv = $('cv'), ctx = cv.getContext('2d'), tip = $('tip');
@@ -282,6 +289,16 @@ function draw() {
     else { ctx.moveTo(x1, y + sz); ctx.lineTo(x1 - sz, y - sz * 0.7); ctx.lineTo(x1 + sz, y - sz * 0.7); }
     ctx.closePath(); ctx.fill();
   });
+  if (figures && level.unit !== 'month') { // weekly candles: only the larger figures
+    figures.setLines(curRaw, figOpt());
+    const taken = new Set(cot.map(c => `${c.pub}${c.n > 0 ? 'long' : 'short'}`));
+    drawFigures(ctx, figures, bars, { a: Math.ceil(view.a), b: Math.min(lb, Math.floor(view.b)), X: S.x, Y: S.y, xw: pxPerBar, f: level.unit === 'day' ? settings.figs : { ...settings.figs, groups: settings.figs.groups.filter(g => g === '123' || g === 'figuren') }, opt: figOpt(), col: css, font: css('--mono'),
+      focus: mouse?.i ?? null, skip: (i, dir) => taken.has(`${i}${dir}`) ? 2 * sz + 2 : 0 });
+  }
+  if (figures && settings.figs.up) { // at any zoom
+    figures.setLines(curRaw, figOpt());
+    drawUpgraded(ctx, figures.upgraded(lb, figOpt()), { a: view.a, b: view.b, i: lb, X: S.x, Y: S.y, col: css, font: css('--mono'), num });
+  }
   if (mouse) {
     ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
     const x = Math.round(S.x(mouse.i)) + 0.5;
@@ -404,10 +421,12 @@ cv.addEventListener('pointermove', ev => {
   cot.filter(c => (c.pub === i || c.rep === i) && c.pub <= lastBar()).forEach(c => {
     html += `<br>—<br><b>COT netto ${cotLb} W: ${c.n > 0 ? '+' : ''}${c.n} ${c.n > 0 ? '▲ bullish' : '▼ bearish'}</b><br>Stand Di ${fmt(c.rd)}, bekannt ab ${fmt(bars[c.pub].d)}`;
   });
+  if (figures && i <= lastBar()) figures.day(i, settings.figs, figOpt()).forEach(x => { html += `<br>—<br><b>${figText(x, num).replace(':', '</b><br>')}`; });
+  if (figures && settings.figs.up && i === lastBar()) figures.upgraded(i, figOpt()).forEach(u => { html += `<br>—<br><b>${upText(u, num, d => fmt(bars[d].d)).replace(':', '</b><br>')}`; });
   const l = hover !== null && byKey.get(hover);
   if (l) html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
     `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
-  tip.innerHTML = html; tip.hidden = false;
+  tip.innerHTML = html; tip.hidden = !settings.tips;
   tip.style.left = (px > W - 220 ? px - tip.offsetWidth - 14 : px + 14) + 'px';
   tip.style.top = Math.max(4, Math.min(py + 14, H - tip.offsetHeight - 8)) + 'px';
 });
@@ -424,13 +443,21 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'ArrowLeft') { stepAsOf(-1); ev.preventDefault(); }
   if (ev.key === 'ArrowRight') { stepAsOf(1); ev.preventDefault(); }
 });
+// left shift alone switches the box at the mouse off and on
+function setTips(on) { settings.tips = on; persist(); $('tip-on').setAttribute('aria-pressed', on); tip.hidden = !on || !mouse; }
+$('tip-on').setAttribute('aria-pressed', settings.tips);
+$('tip-on').addEventListener('click', () => setTips(!settings.tips));
+let shiftAlone = false;
+document.addEventListener('keydown', ev => { shiftAlone = ev.code === 'ShiftLeft' && !ev.target.closest?.('input, textarea, select'); });
+document.addEventListener('pointerdown', () => { shiftAlone = false; });
+document.addEventListener('keyup', ev => { if (ev.code === 'ShiftLeft' && shiftAlone) setTips(!settings.tips); shiftAlone = false; });
 
 // ---- lines of the current market / deviation / tolerance -----------------------------------------------------
 const tolIn = $('tol'), tolOut = $('tol-out'), asofOut = $('asof-out');
 function updateMeta() {
   $('meta').textContent =
     `Kurse: angepasste Endlosreihe (rückwärts verkettet, Faktor je Rollen); die Werte weichen deshalb vom damals notierten Preis ab. ` +
-    `Linien ${SPACE_TXT[curSpace]}, Toleranz ${tolText()} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch = erstes Tagestief bzw. -hoch jenseits der Linie. ` +
+    `Linien ${SPACE_TXT[curSpace]}, Toleranz ${tolText()} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch: ${ruleText('break', settings.brk)}. ` +
     `${DEV_TXT[curDev]}. Bei dieser Einstellung ${(curSet?.n ?? 0).toLocaleString('de-DE')} Linien insgesamt.` +
     (MK.verdict === 'grob' ? ' Achtung: Markt ist für Swaplines grob aufgelöst (tägliche Spanne unter 20 Ticks).' : '');
 }
@@ -524,6 +551,69 @@ async function randomScissor() {
   setAsOf(day, settings.signalView);
 }
 $('asof-scissor').addEventListener('click', randomScissor);
+// show all kinds of figures a found day consists of, in every size
+function showFigs(groups) { settings.figs = { groups: [...new Set([...settings.figs.groups, ...groups])], levels: [0, 1, 2], line: false, up: true }; persist(); figButtons(); }
+const rangeDays = () => { let a = bars.findIndex(b => b.d >= RANGE.from), z = bars.findLastIndex(b => b.d <= RANGE.to); if (a < 0 || z < a) { a = 0; z = N - 1; } return [Math.max(a, 30), z]; };
+const searching = async text => { asofOut.textContent = text; await new Promise(r => setTimeout(r, 0)); };
+function pinOnly(keys) {
+  pinned.clear(); pendingPins.clear(); $('pin-clear').hidden = true; keys.forEach(k => pendingPins.add(k));
+  if (keys.length) { for (const c of ['s', 'q', '1', '5']) sel.l.add(c); sel.s.add('u'); sel.s.add('l'); syncChips(); }
+}
+// days with several kinds of signals in one direction; searched once per market, line set and rules
+let denseMemo = { raw: null };
+async function randomDense() {
+  if (!curSet) await loadLines();
+  if (!curRaw?.length) return;
+  const key = `${sel.ratio}|${settings.near}|${cotLb}`, raw = curRaw;
+  if (denseMemo.raw !== raw || denseMemo.key !== key) {
+    await searching('Tage mit vielen Signalen werden gesucht …');
+    const [from, to] = rangeDays(), kinds = { Trendlinie: new Map(), Schere: new Map(), '1-2-3': new Map(), Figur: new Map(), Kerze: new Map(), COT: new Map() };
+    const add = (k, d, g) => { const m = kinds[k]; m.has(d) ? m.get(d).push(g) : m.set(d, [g]); };
+    const lines = signalDays(curSet, { bars, tick: TICK, ratio: sel.ratio, near: settings.near, space: curSpace, ...RANGE });
+    for (const [d, l] of lines) l.forEach(x => add('Trendlinie', d, x.up ? 1 : -1));
+    const sc = scissorDays(raw, { bars, ratio: sel.ratio, minLength: MIN_LEN, horizon: 20, ...RANGE });
+    for (const d of sc.keys()) { add('Schere', d, 1); add('Schere', d, -1); }
+    for (let d = from; d <= to; d++) for (const x of figures.all(d)) if (!x.open && x.group !== 'spannen') add(x.group === '123' ? '1-2-3' : x.group === 'figuren' ? 'Figur' : 'Kerze', d, x.dir === 'long' ? 1 : -1);
+    cot.forEach(c => add('COT', c.pub, Math.sign(c.n)));
+    let days = denseDays(kinds, { from, to, min: 4 });
+    if (days.size < 5) days = denseDays(kinds, { from, to, min: 3 });
+    denseMemo = { raw, key, days, lines, sc };
+  }
+  const day = pickSignal(denseMemo.days, Math.random);
+  if (day === null) { asofOut.textContent = 'Kein solcher Tag 2015–2025 bei dieser Einstellung.'; return; }
+  const { dir, kinds } = denseMemo.days.get(day), keys = [];
+  for (let d = day; d > day - 5; d--) {
+    if (kinds.includes('Trendlinie')) (denseMemo.lines.get(d) ?? []).filter(x => x.up === dir > 0).forEach(x => keys.push(x.key));
+    if (kinds.includes('Schere')) (denseMemo.sc.get(d) ?? []).slice(0, 1).forEach(x => keys.push(x.up, x.down));
+  }
+  pinOnly(keys);
+  showFigs(['123', 'figuren', ...(kinds.includes('Kerze') ? ['kerzen'] : [])]);
+  signalInfo = { day, text: `${dir > 0 ? '▲ long' : '▼ short'}, ${kinds.length} Arten: ${kinds.join(', ')}` };
+  hideFuture();
+  setAsOf(day, settings.signalView);
+}
+$('asof-dense').addEventListener('click', randomDense);
+// the evening before the break of a swapline that a chart figure of any size has upgraded
+let figMemo = { raw: null };
+async function randomFigLine() {
+  if (!curSet) await loadLines();
+  if (!curRaw?.length) return;
+  const raw = curRaw;
+  if (figMemo.raw !== raw || figMemo.ratio !== sel.ratio) {
+    await searching('Figuren mit Linie werden gesucht …');
+    const [from, to] = rangeDays(), days = beforeBreaks(raw, figures.all, from, to, { bars, range: figures.range, ratio: sel.ratio });
+    figMemo = { raw, ratio: sel.ratio, days };
+  }
+  const day = pickSignal(figMemo.days, Math.random);
+  if (day === null) { asofOut.textContent = 'Keine Figur mit Linie 2015–2025 bei dieser Einstellung.'; return; }
+  const u = figMemo.days.get(day), size = day - Math.min(...u.figs.map(x => x.from));
+  pinOnly([lineKeyOf(u.line)]);
+  showFigs(['figuren']);
+  signalInfo = { day, text: `${u.dir === 'long' ? '▲' : '▼'} ${upText(u, num, d => fmt(bars[d].d))}` };
+  hideFuture();
+  setAsOf(day, [Math.max(settings.signalView[0], Math.round(size * 1.5)), settings.signalView[1]]);
+}
+$('asof-figline').addEventListener('click', randomFigLine);
 $('asof-prev').addEventListener('click', () => stepAsOf(-1));
 $('asof-next').addEventListener('click', () => stepAsOf(1));
 $('asof-rand').addEventListener('click', () => {
@@ -610,7 +700,7 @@ async function loadMarket(sym, date) {
   TICK = MK.tick; DEC = MK.dec;
   const idx = new Map(bars.map((b, i) => [b.d, i]));
   rolls = MK.rolls.map(([d, from, to]) => [idx.get(d), from, to]).filter(r => r[0] !== undefined);
-  prepareCot(); buildDropdown();
+  prepareCot(); buildDropdown(); figures = figureLayer(bars, TICK);
   $('title').textContent = `${MK.name} (${MK.sym}) – Swaplines ${MK.from.slice(0, 4)}–${MK.to.slice(0, 4)}`;
   $('eyebrow').textContent = `${MK.sym} · ${MK.cat} · Tageskerzen · Fenster = ganze Historie`;
   curSet = null; curRaw = []; pinned.clear(); hover = null; activeRow = null; tableKey = ''; aggKey = '';
@@ -630,6 +720,31 @@ SET_FIELDS.forEach(([id, set, get]) => {
   const el = $(id); el.value = get();
   el.addEventListener('change', () => { const v = +el.value; if (Number.isFinite(v) && v >= +el.min) { set(v); persist(); lockedNow = ''; draw(); } else el.value = get(); });
 });
+// break rule: choice and number fields come from the rule itself (rules.mjs), so an added rule shows up here on its own
+function breakFields() {
+  const box = $('set-brk'), pick = document.createElement('select'), rule = rulesFor('break').find(r => r.id === settings.brk.id);
+  const change = spec => { settings.brk = ruleSpec('break', spec); persist(); clearFresh(); loadLines(); };
+  pick.setAttribute('aria-label', 'Bruchregel');
+  rulesFor('break').forEach(r => pick.add(new Option(r.label, r.id, false, r.id === rule.id)));
+  pick.addEventListener('change', () => { change({ id: pick.value }); breakFields(); });
+  box.replaceChildren(pick, ...Object.entries(rule.params).map(([k, p]) => {
+    const l = document.createElement('label'), i = document.createElement('input');
+    Object.assign(i, { type: 'number', min: p.min ?? '', step: p.step ?? 'any', value: settings.brk[k] });
+    i.addEventListener('change', () => { change({ ...settings.brk, [k]: i.value === '' ? NaN : +i.value }); i.value = settings.brk[k]; });
+    l.append(`${p.label} `, i); return l;
+  }));
+}
+breakFields();
+// chart figures: groups, sizes, only at a swapline
+function figButtons() {
+  $('figs').replaceChildren(...figChips(settings.figs).map(([, text, on, next, title]) => {
+    const b = document.createElement('button');
+    Object.assign(b, { className: 'chip', textContent: text, title }); b.setAttribute('aria-pressed', on);
+    b.addEventListener('click', () => { settings.figs = next; persist(); figButtons(); draw(); });
+    return b;
+  }));
+}
+figButtons();
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
@@ -640,7 +755,7 @@ $('set-reset').addEventListener('click', () => {
   const fav = settings.favorites;
   Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav });
   persist(); SET_FIELDS.forEach(([id, , get]) => $(id).value = get()); $('set-prefetch').checked = settings.prefetch;
-  makeCaches(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
+  makeCaches(); breakFields(); figButtons(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
 });
 
 // ---- start ------------------------------------------------------------------------------------------------

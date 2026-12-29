@@ -7,6 +7,11 @@ export const emptyState = () => ({ started: false, cash: 0, legs: {}, orders: {}
   marginCall: null, log: { autocancelled: [] }, replayed: 0 });
 const EPS = 1e-9;
 
+// P&L in nominal $ from ruleset 2 on (phase 7): adjusted price difference / adjustment factor of the fill (or of the
+// last candle). Ruleset 1 counted adjusted points × multiplier; old logs keep that, their checkpoints hold it.
+export const nominal = s => (s.ruleset ?? 1) >= 2;
+const fillFactor = (s, leg, d) => nominal(s) ? d.f ?? leg.factor ?? 1 : 1;
+
 const newLeg = l => ({ market: l.market, day: l.asOf.i, mark: null, factor: null, multiplier: l.multiplier, tick: l.tick,
   marginPct: l.marginPct ?? null, position: { qty: 0, avg: 0 } });
 function legOf(s, market) {
@@ -25,7 +30,7 @@ export function apply(s, ev) {
     case 'order.place': legOf(s, d.market); s.orders[d.id] = { ...d }; break;
     case 'order.modify': {
       const { id, ...rest } = d;
-      if (s.orders[id]) Object.assign(s.orders[id], rest); else if (s.stash[id]) Object.assign(s.stash[id], rest);
+      if (s.orders[id]) { if (!d.auto && d.price != null) delete s.orders[id].before; Object.assign(s.orders[id], rest); } else if (s.stash[id]) Object.assign(s.stash[id], rest);
       break;
     }
     case 'order.cancel': delete s.orders[d.id]; break;
@@ -39,11 +44,12 @@ export function apply(s, ev) {
         p.avg = (p.avg * Math.abs(p.qty) + d.price * Math.abs(signed)) / Math.abs(q); p.qty = q;
       } else {
         const closing = Math.min(Math.abs(signed), Math.abs(p.qty));
-        s.cash += (d.price - p.avg) * closing * Math.sign(p.qty) * leg.multiplier;
+        s.cash += (d.price - p.avg) / fillFactor(s, leg, d) * closing * Math.sign(p.qty) * leg.multiplier;
         const q = p.qty + signed;
         if (Math.abs(q) < EPS) { p.qty = 0; p.avg = 0; }
         else if (Math.sign(q) !== Math.sign(p.qty)) { p.qty = q; p.avg = d.price; }
         else p.qty = q;
+        if (!p.qty) { if (s.rollPlan) delete s.rollPlan[d.market]; if (s.autoExit) delete s.autoExit[d.market]; }
       }
       s.cash -= d.fee;
       const o = d.orderId != null ? s.orders[d.orderId] : null;
@@ -52,6 +58,24 @@ export function apply(s, ev) {
     }
     case 'day.settle': { const leg = legOf(s, d.market); leg.day = d.i; leg.mark = d.bar.c; leg.factor = d.bar.f ?? null; break; }
     case 'pause.skip': legOf(s, d.market).day = d.to; break;
+    // the player's decision to roll at the contract end (on: false takes it back)
+    // rolling puts a stop that was only tightened because of the contract end (`before`) back where it was
+    case 'roll.plan':
+      legOf(s, d.market); s.rollPlan ??= {};
+      if (d.on) {
+        s.rollPlan[d.market] = true;
+        for (const o of Object.values(s.orders)) if (o.market === d.market && o.before != null) { o.price = o.before; delete o.before; }
+      } else delete s.rollPlan[d.market];
+      break;
+    // automatic exit bar by bar for the open position, on or off
+    case 'exit.auto': legOf(s, d.market); s.autoExit ??= {}; if (d.on) s.autoExit[d.market] = d.rule ?? true; else delete s.autoExit[d.market]; break;
+    // out of the old contract and into the new one at the last close: the P&L so far is realised with the old factor
+    case 'position.roll': {
+      const leg = legOf(s, d.market), p = leg.position;
+      s.cash += (d.price - p.avg) / fillFactor(s, leg, d) * p.qty * leg.multiplier - d.fee;
+      p.avg = d.price; if (s.rollPlan) delete s.rollPlan[d.market];
+      break;
+    }
     case 'ruleset.change': s.ruleset = d.to; break;
     case 'margin.call': s.marginCall = { since: ev.ts, equity: d.equity, maintenance: d.maintenance }; break;
     case 'margin.clear': s.marginCall = null; break;
@@ -61,9 +85,9 @@ export function apply(s, ev) {
   return s;
 }
 
-// unrealized P&L of one leg at price px (default: its mark)
-const openPnl = (leg, px = leg.mark) => px == null ? 0 : (px - leg.position.avg) * leg.position.qty * leg.multiplier;
-export const equity = (s, prices = {}) => s.cash + Object.values(s.legs).reduce((sum, l) => sum + openPnl(l, prices[l.market] ?? l.mark), 0);
+// unrealized P&L of one leg at price px (default: its mark); from ruleset 2 in nominal $ (difference / factor)
+const openPnl = (s, leg, px = leg.mark) => px == null ? 0 : (px - leg.position.avg) / (nominal(s) ? leg.factor || 1 : 1) * leg.position.qty * leg.multiplier;
+export const equity = (s, prices = {}) => s.cash + Object.values(s.legs).reduce((sum, l) => sum + openPnl(s, l, prices[l.market] ?? l.mark), 0);
 
 // initial margin: |qty| × nominal price (adjusted price / adjustment factor) × multiplier × margin share; legs without
 // a margin share or a price count 0. Maintenance = initial × params.marginCall.maintenance (default 0.9).
