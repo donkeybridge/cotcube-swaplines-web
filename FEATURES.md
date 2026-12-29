@@ -60,6 +60,8 @@ Erstwerten (ALFRED, pipeline/fetch_alfred.py; Erstwerte erst ab vintage_start ec
 aus den USA erreichbar, auch im Browser des Users): EIA (Seite und API), NASS, ESMIS/WASDE. FRED führt die
 EIA-Wochenbestände nicht. Offen: FOMC-Termine aus dem Fed-Kalender; Termine von EIA/USDA aus Jahreskalendern
 rekonstruieren; Werte von EIA/USDA brauchen einen anderen Weg.
+EIA-Schlüssel liegt vor, die API antwortet trotzdem mit 403 „Access Denied“ vom CDN (Akamai), also vor der Schlüsselprüfung.
+Offen (User): Tunnel in die USA (VPN, US-Cloud-Maschine, Exit-Node) oder abwarten, ob es eine Störung ist.
 
 ### Unvorhergesehene Ereignisse: Hurrikane und Co. (2026-12-29)
 Neben den Terminen auch ungeplante Ereignisse als Handelsereignisse vorhalten (Datum, wie damals bekannt), im Spiel
