@@ -827,5 +827,6 @@ const [mk, j, ca, ev] = await Promise.all([
   fetch('events.json').then(r => r.ok ? r.json() : null).catch(() => null),
 ]);
 marketList = mk; cotAll = ca; evAll = ev;
-const start = j?.market && mk.some(m => m.sym === j.market) ? j.market : mk.some(m => m.sym === curSym) ? curSym : mk[0].sym;
-await loadMarket(start, j?.date);
+const asked = /^#markt=(\w+)$/.exec(location.hash)?.[1]; // from the morning overview
+const start = mk.some(m => m.sym === asked) ? asked : j?.market && mk.some(m => m.sym === j.market) ? j.market : mk.some(m => m.sym === curSym) ? curSym : mk[0].sym;
+await loadMarket(start, start === asked ? undefined : j?.date);

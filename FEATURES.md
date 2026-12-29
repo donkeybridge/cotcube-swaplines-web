@@ -99,7 +99,7 @@ Long oder short wird erst im Fenster umgeschaltet; beide Seiten laufen immer mit
 Umgesetzt (`chart/play.mjs`, `uat/core/play.mjs`): sechs Einstiege, sechs Stops (auch hinter Punkt 3 eines 1-2-3), Ziel in R; Eingriff von Hand (Stop setzen,
 schließen). Offen: freie Ordereingabe im Fenster, Teilverkäufe.
 
-### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
+### Margin-UAT: Konto statt Einzelmarkt (2026-12-27, umgesetzt)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
 Vorschlag:
 - Sitzung = Konto mit **einem** verdeckten Stichtag für alle Märkte (Gleichlauf und Krisen zwischen Märkten bleiben echt)
@@ -117,6 +117,32 @@ Offen: Gaps, Limit-Tage, schnelle Märkte, Teilausführungen.
 
 ### VI im UAT?
 Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brauchbar. Offen, ob VI im UAT angeboten wird.
+
+## Märkte und Übersichten
+
+### Frühstück (2026-12-29, umgesetzt)
+Morgenübersicht aller Märkte, `#fruehstueck` im Chart (`chart/breakfast.mjs`, `chart/fruehstueck.mjs`, gebaut von `pipeline/breakfast.mjs`):
+gerade gebrochen / an der Linie (≤ 1 Tagesspanne) / in Reichweite (≤ 2) / Rest. Je Markt Bild, Linienpreis für morgen, Trend, COT, Hurrikan,
+Figur an der Linie, Risiko in $ bei Stop 2 ATR. Offen: kommende Termine, Erwähnung offener UAT-Positionen, Mail am Morgen.
+
+### Viertelstundenkurse (2026-12-29)
+Alt: `/var/cotcube/bardata/quarters`, bis Frühjahr 2021. Ab Kontrakten F21 lädt `pipeline/barchart_quarters.py` nach `~/swapdata/quarters`
+(je Kontrakt die letzten 270 Tage). Zweck: Bruch gegen Limit mit engem Stop nachrechnen, Reihenfolge innerhalb der Tageskerze.
+
+### Optionen auf die Futures (Wunsch 2026-12-29)
+Geprüft: Barchart liefert Tageskurse je Option, auch abgelaufene, ab dem ersten Handelstag (z. B. `GCZ25|3500C` 2023-07-10 bis 2025-11-24,
+`ZCZ22|700C`), Kurse und Umsatz, aber kein Open Interest und keine Volatilität in der Historie (Volatilität lässt sich ausrechnen). Die
+aktuelle Kette kommt je Kontrakt in einer Anfrage (GCG27: 1.262 Optionen). Alle Optionen aller Kontrakte wären Hunderttausende Anfragen,
+also auswählen: Strikes um den Kurs. Alt: 838 MB in `/var/cotcube` der alten Maschine, 2020 bis 2022.
+Fragen: Option statt Stop beim Bruch (Verlust begrenzt, kein Ausstoppen durch Dochte)? Volatilität als Filter? Große Strikes nahe der Linie?
+
+### Aktien (Wunsch 2026-12-29)
+Prüfen, welche Erkenntnisse sich übertragen, bei welchen Aktien, Ländern, Segmenten.
+Übertragbar: Swaplines, Bruchregel, 1-2-3 und Figuren, Halten und Abstoßen, R/SQN. Nicht übertragbar: COT (gibt es nur für Futures), Rollen,
+Margin. Neu: Kurslücken bei Quartalszahlen, Dividenden, Splits, Short nur eingeschränkt.
+Geprüft bei Barchart (5.000 Kerzen je Anfrage, US-Aktien mindestens ab 2007): übernommene Firmen sind da (ATVI), Lehman und Enron
+nicht. Ein Test nur mit heute noch gelisteten Firmen wäre geschönt (Überlebende). London (`.LN`), Paris (`.FP`) und Xetra (`.D.DX`)
+gehen, aber kürzer (SAP Xetra ab 2020, LVMH ab 2016); Zürich und Tokio unter den probierten Kürzeln nicht.
 
 ## Signale
 

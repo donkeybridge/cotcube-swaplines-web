@@ -16,6 +16,7 @@ cp "$PUB"/markets.json "$PUB"/market_*.json "$N/"; cp "$PUB"/v3/lines_*.txt "$N/
 M=$(ls "$N"/market_*.json | wc -l | tr -d ' '); L=$(ls "$N"/v3/lines_*.txt | wc -l | tr -d ' ')
 [ "$M" -ge 40 ] && [ "$L" -eq $((M * 2)) ] || { echo "FEHLER: $M Märkte, $L Liniendateien" >&2; exit 1; }
 find "$N" -type f -size 0 | grep . && { echo "FEHLER: leere Dateien" >&2; exit 1; }
+node "$R/pipeline/breakfast.mjs" "$N"
 chmod -R a+rX "$N"
 trap - EXIT
 ln -sfn "$V" "$Z/current"
