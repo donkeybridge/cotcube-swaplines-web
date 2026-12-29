@@ -34,7 +34,9 @@ def contracts(sym, cycle, today):
     return out[::-1]
 
 class Feed:
-    def __init__(self):
+    def __init__(self): self.open()
+
+    def open(self):
         o = Options(); o.add_argument("-headless"); o.binary_location = "/usr/local/bin/firefox"
         self.d = webdriver.Firefox(options=o, service=Service("/usr/local/bin/geckodriver", log_output=os.devnull))
         self.d.set_page_load_timeout(90); self.d.set_script_timeout(90)
@@ -42,18 +44,24 @@ class Feed:
 
     def page(self, name, start, end):
         wait = 5
-        for _ in range(9):                       # 429 or network error: back off from 5 s, doubling up to 120 s
+        for k in range(9):                       # 429 or network error: back off from 5 s, doubling up to 120 s
             try:
                 r = self.d.execute_async_script("""
                   const cb = arguments[arguments.length - 1];
                   fetch(arguments[0], {credentials: 'include'})
                     .then(r => r.text().then(t => cb([r.status, t]))).catch(e => cb([0, String(e)]));""", URL.format(name, PAGE, start, end))
             except Exception as e: r = [0, str(e)]
+            r = r or [0, "leere Antwort"]        # the page went away under the script
             if r[0] == 200:
                 time.sleep(0.5 + random.random() * 0.4)
                 return [l for l in r[1].splitlines() if l[:2] == "20" and l.count(",") == 6]
             if r[0] in (401, 403): raise SystemExit(f"{name}: Status {r[0]}, Barchart lehnt ab, Abbruch")
             time.sleep(wait); wait = min(wait * 2, 120)
+            if r[0] == 0 and k % 3 == 1:         # the browser itself is the problem: a new one
+                print(f"  {name}: Browser neu gestartet ({str(r[1])[:80]})", flush=True)
+                try: self.d.quit()
+                except Exception: pass
+                self.open()
         return None                              # no answer: try again in the next run
 
 def main():
