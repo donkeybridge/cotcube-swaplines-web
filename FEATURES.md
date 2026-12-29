@@ -4,6 +4,13 @@ Gesammelte Wünsche, die bewusst noch nicht umgesetzt werden. Neue Einträge obe
 
 ## UAT
 
+### Buchhaltung in R nach Van Tharp (Phase 7, 2026-12-29)
+Entschieden: Einstieg nur mit Stop (sonst gesperrt). 1 R = (Einstieg − Stop) × Kontrakte × Multiplikator in echten $.
+Positionsgröße: das Ticket rechnet die Kontraktzahl für 1 % Kontorisiko vor (Schritte 0,01), Abweichung erlaubt und
+protokolliert. Trade = flach bis flach je Markt; Nachkauf gehört zum Trade, 1 R wächst mit; Roll beendet ihn nicht.
+Kennzahlen: Erwartungswert, SQN (n bis 100), Trefferquote, ⌀ Gewinn/Verlust in R, größter Drawdown in R,
+Verteilung der R-Vielfachen als Bild; Signale ohne Einstieg getrennt. Live-Kriterium: SQN ≥ 2,5 nach 100 Trades.
+
 ### Positionen bewusst rollen (2026-12-28)
 Orders enden schon mit ihrem Kontrakt (umgesetzt). Positionen sollen ebenso bewusst gerollt werden, statt mit der
 durchlaufenden Kursreihe stillschweigend mitzulaufen:
@@ -49,6 +56,15 @@ Entschieden (2026-12-27): Für das UAT werden die Marktdaten für alle Märkte e
 vorgehalten (Termine und Werte). Für den Live-Betrieb wird das anders gebaut.
 Gehört zum Berater (Phase 8); die Ankündigung im Spielleiter-Banner kann früher kommen.
 
+### Unvorhergesehene Ereignisse: Hurrikane und Co. (2026-12-29)
+Neben den Terminen auch ungeplante Ereignisse als Handelsereignisse vorhalten (Datum, wie damals bekannt), im Spiel
+melden und als Signal/Filter auswerten wie COT.
+- Hurrikane: NOAA HURDAT2 (Zugbahnen ab 1851, aber nachträglich bereinigt) und NHC-Advisory-Archiv (Meldungen und
+  Prognosen wie damals veröffentlicht, ab ca. 1998). Märkte: NG, CL, HO, RB (Golf: Förderung, Raffinerien),
+  OJ (Florida), CT, SB, Getreide-Export über Golfhäfen.
+- weitere: Frost (KC Brasilien, OJ Florida), Dürre, OPEC-Überraschungen, Kriege, Streiks, Pandemie.
+Achtung Vorgriff: für das Spiel nur, was am Spieltag bekannt war (Advisories statt Best Track).
+
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
 Vorschlag:
@@ -70,11 +86,33 @@ Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brau
 
 ## Swaplines
 
-### Bruchregel
-Bisher endet eine Linie am ersten Bar jenseits der Linie (Docht reicht). Vorschlag: Docht darf durchstechen, Schlusskurs
-nicht (Berührungen auf Hoch/Tief im Band, Bruch = Schluss jenseits der Linie um mehr als das Band). Trennen: Fehler beim
-Finden (rückblickend) und Bruchsignal in Echtzeit (am Tagesschluss entscheidbar, ohne Vorgriff). Offen: Deckel für die
-Dochttiefe (Anteil der Tagesspanne?), ein oder zwei Schlusskurse.
+### Bruchregel (entschieden 2026-12-29)
+Bruch = zwei Schlusskurse in Folge jenseits der Linie; Dochte dürfen durchstechen. Bisher endet eine Linie am ersten
+Bar jenseits der Linie (Docht reicht). Auswertung 43 Märkte: Fehlbrüche Docht 76 %, ein Schluss 65 %, zwei Schlüsse
+55 %, zwei Schlüsse besser in 43 von 43 Märkten. Umsetzung in bin/lines_merge.rb, danach alle v3-Dateien neu rechnen
+(nur der Ruby-Schritt) und hochladen. Offen: Deckel für die Dochttiefe.
+
+### Fächer anzeigen
+Linien derselben Seite durch dieselben Punkte = ein Fächer (Technik fertig: groupFans in chart/core.mjs, getestet).
+Fehlt: Ränder + Bereich im Chart und im UAT-Chart; Fächer zählt in Signal- und Scheren-Tagen als eins.
+Nähe = im Bereich oder innerhalb der Toleranz zum näheren Rand; Bruch = Schluss jenseits des äußeren Randes.
+Design noch besprechen.
+
+### Rücken-Linie (Retest)
+Eine gebrochene Linie wieder einblenden (gestrichelt, Rolle getauscht), wenn der Kurs innerhalb eines Fensters von der
+anderen Seite zurückkommt. Fenster = Anteil am Alter der Linie, einstellbar; ein globales Fenster (~20 %) war so gut
+wie je Markt. Signal = Kurs läuft heran.
+
+### Signal-Benachrichtigung
+Im Spiel melden, wenn ein Signal stimmt (Kurs erreicht Punkt 2), auch wenn kein Einstieg möglich war. Signal und
+Einstieg getrennt protokollieren. Auswertung: Signal stimmt in 20–24 % der Fälle.
+
+### COT als Hinweis
+COT-Signal (55 Wochen) in Handelsrichtung verbesserte das Halten über 60 Tage in beiden Zeiträumen (2010–19 / 2020–25),
+aber t < 2, SQN ≤ 1, viele Filter getestet. Nur als Hinweis anzeigen, keine Regel. 156 Wochen kippt ins Minus.
+
+### Spielregeln offen
+Wie weit über der Linie zählt ein Ausbruch? Wann wird Stab für Stab nachgezogen?
 
 ### Ablaufregel für Linien, die nie brechen
 Linien, die sich vom Kurs entfernen (obere steigend, untere fallend), brechen nie und sammeln sich als Zombies.

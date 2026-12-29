@@ -126,6 +126,40 @@ export function linesInView(raw, { asOf = null, N, sel, view, y0 = -Infinity, y1
   return out;
 }
 
+// touch clusters of a line: runs of adjacent days count as one point, [[first, last], ...]
+export function touchClusters(t) {
+  const c = [];
+  for (const j of t) { const x = c[c.length - 1]; if (x && j - x[1] <= 1) x[1] = j; else c.push([j, j]); }
+  return c;
+}
+// two lines touch the same points when they have as many clusters and each pair overlaps or lies side by side
+export const sameClusters = (a, b) => a.length === b.length && a.every((x, k) => x[0] <= b[k][1] + 1 && b[k][0] <= x[1] + 1);
+
+// fans: lines of the same side through the same separate touch points (as far as the lines know them) belong
+// together. Returns [{ s, lines, lo, hi, key }] with lo / hi the members with the smallest / largest slope (the two
+// edges; between them lies the fan's range of validity) and key = side + first and last touch of the lo edge.
+// A line alone is a fan of one (lo === hi). Lines keep their order inside a fan.
+export function groupFans(lines) {
+  const n = lines.length, cl = lines.map(l => touchClusters(l.t)), parent = Int32Array.from({ length: n }, (_, i) => i);
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const order = [...Array(n).keys()].sort((a, b) => lines[a].s < lines[b].s ? -1 : lines[a].s > lines[b].s ? 1 : lines[a].t[0] - lines[b].t[0]);
+  for (let x = 0; x < n; x++) {
+    const i = order[x];
+    for (let y = x + 1; y < n; y++) {
+      const j = order[y];
+      if (lines[j].s !== lines[i].s || lines[j].t[0] > cl[i][0][1] + 1) break;
+      if (sameClusters(cl[i], cl[j])) parent[find(j)] = find(i);
+    }
+  }
+  const groups = new Map();
+  for (let i = 0; i < n; i++) { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(lines[i]); }
+  return [...groups.values()].map(ls => {
+    let lo = ls[0], hi = ls[0];
+    for (const l of ls) { if (l.m < lo.m) lo = l; if (l.m > hi.m) hi = l; }
+    return { s: ls[0].s, lines: ls, lo, hi, key: `${ls[0].s}${lo.t[0]}-${lo.t[lo.t.length - 1]}` };
+  });
+}
+
 // signal days: first day the price comes near a strong line (falling resistance / rising support, > 63 days,
 // >= 3 separate points, min_ratio), near = within `near` × average daily range of the last 20 bars, without
 // breaking it; days inside [from, to] (default 2010–2020). Map(day -> [{ key, up, kind, cls, ticks }])

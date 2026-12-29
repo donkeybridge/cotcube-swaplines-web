@@ -9,6 +9,7 @@ die Pfade darin zeigen noch dorthin (`/tmp/swaptest/all`, `/tmp/swaptest/cotcube
 | `run_fix.sh` | wie `run_all.sh`, nur für eine feste Marktliste (Nachrechnung nach dem Rundungs-Fix) |
 | `pack.rb`, `pack_done.sh` | packt fertige Märkte fürs Web: `market_<S>.json` (Kurse, Rollen, Meta) und `lines_<S>_<dev>.txt` (Base64 von gzip-JSON, Steigung in Ticks/Tag); `markets.json` als Index |
 | `make_cot_net.rb` | `cot_net.json` (COT-Netto-Signale 26/55 Wochen) aus der COT-Backtest-Tabelle |
+| `cot_net_all.rb` | `cot_net.json` direkt aus cftcsource (26/55/156 Wochen, bis zum letzten Bericht); als pepe laufen lassen, ~20 min; ersetzt make_cot_net.rb + cot_net156.rb |
 | `cot_net156.rb` | ergänzt 156 Wochen über cftcsource; als pepe laufen lassen (schreibt Cache nach `/var/cotcube/cftc/series`) |
 | `backtest_all.rb`, `mt_all.rb` | alter COT-Backtest (Event-Studie, Markttechnik-Einstieg, Voigt-Ausstieg) |
 | `mt_one.rb`, `mt_exit.rb`, `stab_exit.rb`, `stab_var.rb` | Einzeltrade-Simulationen (Markttechnik, Stab für Stab und Varianten) |
