@@ -4,13 +4,13 @@ import {
   decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, denseDays, createCache, loadSettings, saveSettings,
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
-import { figureLayer, drawFigures, figText, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
+import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tips: true,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tipBox: true,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
@@ -400,6 +400,7 @@ function endPointer(ev) {
 cv.addEventListener('pointerup', endPointer);
 cv.addEventListener('pointercancel', endPointer);
 cv.addEventListener('dblclick', () => { yOff = 0; zoomTo(0, N - 1); });
+const bias = dir => { const [t, c] = biasWord(dir); return `<b class="${c}">${t}</b>`; };
 cv.addEventListener('pointermove', ev => {
   if (!N) return;
   const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
@@ -419,14 +420,14 @@ cv.addEventListener('pointermove', ev => {
   const b = bars[i];
   let html = i > lastBar() ? `<b>${fmt(b.d)}</b><br>Kurs ausgeblendet` : `<b>${fmt(b.d)}</b>${rolls.length ? ' · ' + contractAt(i) : ''}<br>Eröffnung ${num(b.o)}<br>Hoch ${num(b.h)}<br>Tief ${num(b.l)}<br>Schluss ${num(b.c)}`;
   cot.filter(c => (c.pub === i || c.rep === i) && c.pub <= lastBar()).forEach(c => {
-    html += `<br>—<br><b>COT netto ${cotLb} W: ${c.n > 0 ? '+' : ''}${c.n} ${c.n > 0 ? '▲ bullish' : '▼ bearish'}</b><br>Stand Di ${fmt(c.rd)}, bekannt ab ${fmt(bars[c.pub].d)}`;
+    html += `<br>—<br><b>COT netto ${cotLb} W: ${c.n > 0 ? '+' : ''}${c.n} ${bias(c.n > 0 ? 'long' : 'short')}</b><br>Stand Di ${fmt(c.rd)}, bekannt ab ${fmt(bars[c.pub].d)}`;
   });
-  if (figures && i <= lastBar()) figures.day(i, settings.figs, figOpt()).forEach(x => { html += `<br>—<br><b>${figText(x, num).replace(':', '</b><br>')}`; });
-  if (figures && settings.figs.up && i === lastBar()) figures.upgraded(i, figOpt()).forEach(u => { html += `<br>—<br><b>${upText(u, num, d => fmt(bars[d].d)).replace(':', '</b><br>')}`; });
+  if (figures && i <= lastBar()) figures.day(i, settings.figs, figOpt()).forEach(x => { html += `<br>—<br>${bias(x.dir)} <b>${figText(x, num).replace(':', '</b><br>')}`; });
+  if (figures && settings.figs.up && i === lastBar()) figures.upgraded(i, figOpt()).forEach(u => { html += `<br>—<br>${bias(u.dir)} <b>${upText(u, num, d => fmt(bars[d].d)).replace(':', '</b><br>')}`; });
   const l = hover !== null && byKey.get(hover);
   if (l) html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
     `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
-  tip.innerHTML = html; tip.hidden = !settings.tips;
+  tip.innerHTML = html; showTip(ev);
   tip.style.left = (px > W - 220 ? px - tip.offsetWidth - 14 : px + 14) + 'px';
   tip.style.top = Math.max(4, Math.min(py + 14, H - tip.offsetHeight - 8)) + 'px';
 });
@@ -443,14 +444,11 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'ArrowLeft') { stepAsOf(-1); ev.preventDefault(); }
   if (ev.key === 'ArrowRight') { stepAsOf(1); ev.preventDefault(); }
 });
-// left shift alone switches the box at the mouse off and on
-function setTips(on) { settings.tips = on; persist(); $('tip-on').setAttribute('aria-pressed', on); tip.hidden = !on || !mouse; }
-$('tip-on').setAttribute('aria-pressed', settings.tips);
-$('tip-on').addEventListener('click', () => setTips(!settings.tips));
-let shiftAlone = false;
-document.addEventListener('keydown', ev => { shiftAlone = ev.code === 'ShiftLeft' && !ev.target.closest?.('input, textarea, select'); });
-document.addEventListener('pointerdown', () => { shiftAlone = false; });
-document.addEventListener('keyup', ev => { if (ev.code === 'ShiftLeft' && shiftAlone) setTips(!settings.tips); shiftAlone = false; });
+// the button switches the box at the mouse off and on; holding shift hides it as long as the key is down
+const showTip = ev => { tip.hidden = ev.shiftKey || !settings.tipBox || !mouse; };
+$('tip-on').setAttribute('aria-pressed', settings.tipBox);
+$('tip-on').addEventListener('click', ev => { settings.tipBox = !settings.tipBox; persist(); $('tip-on').setAttribute('aria-pressed', settings.tipBox); showTip(ev); });
+for (const t of ['keydown', 'keyup']) document.addEventListener(t, ev => { if (ev.key === 'Shift') showTip(ev); });
 
 // ---- lines of the current market / deviation / tolerance -----------------------------------------------------
 const tolIn = $('tol'), tolOut = $('tol-out'), asofOut = $('asof-out');

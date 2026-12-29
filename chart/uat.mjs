@@ -6,7 +6,7 @@
 // Practice accounts: the next candle on a button press instead of real time; both kinds can look back candle by candle.
 // Accounting (phase 7): protective stop required for entries, size for 1 % risk, trades in R and Van Tharp statistics.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
-import { figureLayer, drawFigures, figText, figChips, drawUpgraded, upText, cleanFigs, FIG_DEFAULT } from './figures.mjs';
+import { figureLayer, drawFigures, figText, biasWord, figChips, drawUpgraded, upText, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
@@ -22,7 +22,7 @@ import { exportBackup, importBackup } from './uat/core/backup.mjs';
 const RULESET = 2, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, tips: true });
+const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '1–3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
@@ -197,7 +197,7 @@ async function showSession(id) {
   let cur = syms[0], lines = null, marking = false;
   const pins = new Set();
   let counterGrey = chartSettings.counterGrey !== false;
-  let tips = chartSettings.tips !== false, figs = cleanFigs(chartSettings.figs), focus = null; // chart figures: view only; focus = candle under the mouse
+  let figs = cleanFigs(chartSettings.figs), focus = null; // chart figures: view only; focus = candle under the mouse
   const layers = Object.fromEntries(syms.map(s => [s, figureLayer(mks[s].bars, mks[s].tick)]));
   const figOpt = () => ({ ratio: vr.ratio, near: vr.near, last: bars().length - 1 }), figsOf = i => { layers[cur].setLines(lines, figOpt()); return layers[cur].day(i, figs, figOpt()); };
   const figNote = h('p', { class: 'note' });
@@ -621,8 +621,8 @@ async function showSession(id) {
     if (at !== focus) { focus = at; drawChart(); }
     if (!b) { tip.hidden = true; return; }
     tip.replaceChildren(h('b', {}, dmy(b.d)), h('br'), `O ${num(b.o, geo.dec)}  H ${num(b.h, geo.dec)}`, h('br'), `L ${num(b.l, geo.dec)}  C ${num(b.c, geo.dec)}`,
-      ...figsOf(at).flatMap(q => [h('br'), figText(q, p => num(p, mks[cur].dec ?? 2))]));
-    tip.hidden = !tips;
+      ...figsOf(at).flatMap(q => [h('br'), h('b', { class: biasWord(q.dir)[1] }, biasWord(q.dir)[0]), ' ', figText(q, p => num(p, mks[cur].dec ?? 2))]));
+    tip.hidden = e.shiftKey;
     tip.style.left = `${Math.max(8, Math.min(x + 14, r.width - tip.offsetWidth - 8))}px`;
     tip.style.top = `${Math.max(8, e.clientY - r.top - 70)}px`;
   });
@@ -638,14 +638,12 @@ async function showSession(id) {
     e.preventDefault();
   };
   document.addEventListener('keydown', onKey);
-  // left shift alone switches the box at the mouse off and on, as in the chart
-  let shiftAlone = false;
+  // holding shift hides the box at the mouse as long as the key is down, as in the chart
   const onShift = e => {
-    if (!canvas.isConnected) { for (const t of ['keydown', 'keyup', 'pointerdown']) document.removeEventListener(t, onShift); return; }
-    if (e.type === 'keyup' && e.code === 'ShiftLeft' && shiftAlone) { tips = !tips; tip.hidden = !tips || focus === null; }
-    shiftAlone = e.type === 'keydown' && e.code === 'ShiftLeft' && !e.target.closest?.('input, select, textarea');
+    if (!canvas.isConnected) { for (const t of ['keydown', 'keyup']) document.removeEventListener(t, onShift); return; }
+    if (e.key === 'Shift') tip.hidden = e.shiftKey || !bars()[focus];
   };
-  for (const t of ['keydown', 'keyup', 'pointerdown']) document.addEventListener(t, onShift);
+  for (const t of ['keydown', 'keyup']) document.addEventListener(t, onShift);
   if (!practice) timer = setInterval(() => serial(tick).catch(e => console.error(e)), 30000);
 }
 

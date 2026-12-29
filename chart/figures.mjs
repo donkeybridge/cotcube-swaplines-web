@@ -122,6 +122,9 @@ export function figureLayer(bars, tick) {
 // share of the shorter part when the best touch between the ends splits the line (as in core.mjs)
 const ratioOf = t => { const e = t[t.length - 1], len = e - t[0]; let b = 0; for (const j of t) if (j - t[0] > 1 && e - j > 1) b = Math.max(b, Math.min(j - t[0], e - j)); return len ? b / len : 0; };
 
+// word for the tooltip: [text, css class]
+export const biasWord = dir => dir === 'long' ? ['▲ bullish', 'bull'] : ['▼ bearish', 'bear'];
+
 export function figText(x, num) {
   const over = x.dir === 'long' ? 'über' : 'unter', px = num(x.trigger);
   return `${x.name}${x.level == null ? '' : ` (${LEVEL_NAMES[x.level]})`}${x.onLine ? ', an Swapline' : ''}: ` +
