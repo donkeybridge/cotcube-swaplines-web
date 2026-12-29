@@ -106,37 +106,42 @@ def nass(ziel, waren, dekaden):
     key = next(z.split('=', 1)[1].strip() for z in open(CONF + 'keys') if z.startswith('NASS='))
     heute = time.gmtime().tm_year
 
-    def ask(was, **q):
-        q = {'key': key, 'source_desc': 'SURVEY', 'agg_level_desc': 'NATIONAL', **q}
+    def ask(was, ware, jahre=(), **q):
+        # year__LE wird von der Schnittstelle ignoriert (geprüft 29.12.2026), deshalb die Jahre einzeln aufzählen
+        q = [('key', key), ('source_desc', 'SURVEY'), ('agg_level_desc', 'NATIONAL'), ('commodity_desc', ware),
+             *q.items(), *(('year', y) for y in jahre)]
         return json.loads(get(NASS + was + '/?' + urlencode(q), PAUSE['nass']))
 
     def hole(ware, von, bis):
-        n = int(ask('get_counts', commodity_desc=ware, year__GE=von, year__LE=bis)['count'])
+        jahre = range(von, bis + 1)
+        n = int(ask('get_counts', ware, jahre)['count'])
         if n > 45000 and bis > von:               # Grenze der Schnittstelle: 50.000 Zeilen
             mitte = (von + bis) // 2
             return hole(ware, mitte + 1, bis) + hole(ware, von, mitte)
         if not n:
             return 0
-        rows = ask('api_GET', commodity_desc=ware, year__GE=von, year__LE=bis, format='JSON')['data']
-        if len(rows) != n:
-            sys.exit(f'{ware} {von}-{bis}: {len(rows)} Zeilen statt {n}')
+        rows = ask('api_GET', ware, jahre, format='JSON')['data']
+        if len(rows) != n or not all(int(r['year']) in jahre for r in rows):
+            sys.exit(f'{ware} {von}-{bis}: {len(rows)} Zeilen statt {n} oder falsche Jahre')
         save(os.path.join(ziel, f'{ware}_{von}-{bis}.json.gz'), gzip.compress(json.dumps(rows).encode()))
         say(f'{ware} {von}-{bis}: {n} Zeilen')
         return n
 
     for ware in waren.split(','):
+        alle = int(ask('get_counts', ware)['count'])
         von, runde, summe = heute // 10 * 10, 0, 0
-        while dekaden is None or runde < dekaden:
+        while summe < alle and von >= 1800 and (dekaden is None or runde < dekaden):
             bis = min(von + 9, heute)
-            fertig = os.path.join(ziel, f'{ware}_{von}-{bis}.fertig')
-            if bis == heute or not os.path.exists(fertig):
-                summe += hole(ware, von, bis)
+            fertig = os.path.join(ziel, f'{ware}_{von}-{bis}.fertig')   # enthält die Zeilenzahl
+            if bis < heute and os.path.exists(fertig):
+                summe += int(open(fertig).read())
+            else:
+                n = hole(ware, von, bis)
+                summe += n
                 if bis < heute:
-                    save(fertig, b'')
-            if not int(ask('get_counts', commodity_desc=ware, year__LE=von - 1)['count']):
-                break
+                    save(fertig, str(n).encode())
             von, runde = von - 10, runde + 1
-        say(f'{ware} fertig, {summe} Zeilen geholt')
+        say(f'{ware}: {summe} von {alle} Zeilen', 'vollständig' if summe == alle else 'UNVOLLSTÄNDIG' if dekaden is None else '')
 
 
 if __name__ == '__main__':
