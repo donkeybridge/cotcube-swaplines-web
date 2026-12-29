@@ -22,7 +22,7 @@ async function begin({ practice = true } = {}) {
     markets: [{ meta: { sym: 'GC', tick: 0.1, multiplier: 100, marginPct: 1 }, bars: BARS, signals: new Set() }],
     params: { practice, markets: ['GC'], signals: { today: 0, soon: 0, soonDays: 3 }, range: { from: START, to: START } } });
   // market order: fills at the next open = c0 + 0.5; stop 10 below the fill: 1R = 10 / 2 x 100 = 500 $
-  ev.push(await placeOrder(ev, await replay(ev), { now: sessionNow(ev), order: { id: 'a', market: 'GC', side: 'buy', type: 'market', protect: c0 - 9.5, qty: 1, role: 'entry' } }));
+  ev.push(await placeOrder(ev, await replay(ev), { now: new Date('2027-03-01T10:00:00+01:00'), order: { id: 'a', market: 'GC', side: 'buy', type: 'market', protect: c0 - 9.5, qty: 1, role: 'entry' } }));
   return ev;
 }
 const go = async (ev, n) => { for (let k = 0; k < n; k++) ev = await step(ev, { markets: MK }); return ev; };

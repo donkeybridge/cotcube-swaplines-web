@@ -68,7 +68,7 @@ export function apply(s, ev) {
       } else delete s.rollPlan[d.market];
       break;
     // automatic exit bar by bar for the open position, on or off
-    case 'exit.auto': legOf(s, d.market); s.autoExit ??= {}; if (d.on) s.autoExit[d.market] = true; else delete s.autoExit[d.market]; break;
+    case 'exit.auto': legOf(s, d.market); s.autoExit ??= {}; if (d.on) s.autoExit[d.market] = d.rule ?? true; else delete s.autoExit[d.market]; break;
     // out of the old contract and into the new one at the last close: the P&L so far is realised with the old factor
     case 'position.roll': {
       const leg = legOf(s, d.market), p = leg.position;

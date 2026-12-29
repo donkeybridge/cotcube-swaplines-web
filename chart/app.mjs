@@ -4,14 +4,16 @@ import {
   decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, createCache, loadSettings, saveSettings,
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
+import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
+try { settings.brk = ruleSpec('break', settings.brk); } catch { settings.brk = BREAK_DEFAULT; } // e.g. a rule that no longer exists
 const persist = () => saveSettings(storage, settings);
 
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
@@ -71,12 +73,14 @@ let marketCache, setCache;
 function makeCaches() {
   marketCache = createCache({ limit: Math.max(1, settings.retention), load: sym => fetchJSON(`market_${sym}.json`) });
   setCache = createCache({ limit: Math.max(3, settings.retention * 3), load: key => {
-    const [sym, space, tol] = key.split('|');
-    return fetchSet(`v3/lines_${sym}_${space}.txt`, tol).then(set => ({ set, raw: null, space }));
+    // the file holds the first wick beyond the line; the break rule decides from there on (rules.mjs)
+    const [sym, space, tol, rule] = key.split('|');
+    return Promise.all([fetchSet(`v3/lines_${sym}_${space}.txt`, tol), marketCache.get(sym)]).then(([set, mk]) => ({
+      set: set && applyBreaks(set, JSON.parse(rule), { bars: mk.bars.map(([d, o, h, l, c]) => ({ d, o, h, l, c })), tick: mk.tick, space, tol: +tol }), raw: null, space }));
   } });
 }
 makeCaches();
-const setKey = (sym = curSym, space = curSpace, tol = curTolOf()) => `${sym}|${space}|${tol}`;
+const setKey = (sym = curSym, space = curSpace, tol = curTolOf()) => `${sym}|${space}|${tol}|${JSON.stringify(settings.brk)}`;
 
 // ---- canvas -------------------------------------------------------------------------------------------------
 const cv = $('cv'), ctx = cv.getContext('2d'), tip = $('tip');
@@ -430,7 +434,7 @@ const tolIn = $('tol'), tolOut = $('tol-out'), asofOut = $('asof-out');
 function updateMeta() {
   $('meta').textContent =
     `Kurse: angepasste Endlosreihe (rückwärts verkettet, Faktor je Rollen); die Werte weichen deshalb vom damals notierten Preis ab. ` +
-    `Linien ${SPACE_TXT[curSpace]}, Toleranz ${tolText()} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch = erstes Tagestief bzw. -hoch jenseits der Linie. ` +
+    `Linien ${SPACE_TXT[curSpace]}, Toleranz ${tolText()} (1 Tick = ${num(TICK)}), Mindestlänge 8 Tage, Bruch: ${ruleText('break', settings.brk)}. ` +
     `${DEV_TXT[curDev]}. Bei dieser Einstellung ${(curSet?.n ?? 0).toLocaleString('de-DE')} Linien insgesamt.` +
     (MK.verdict === 'grob' ? ' Achtung: Markt ist für Swaplines grob aufgelöst (tägliche Spanne unter 20 Ticks).' : '');
 }
@@ -630,6 +634,21 @@ SET_FIELDS.forEach(([id, set, get]) => {
   const el = $(id); el.value = get();
   el.addEventListener('change', () => { const v = +el.value; if (Number.isFinite(v) && v >= +el.min) { set(v); persist(); lockedNow = ''; draw(); } else el.value = get(); });
 });
+// break rule: choice and number fields come from the rule itself (rules.mjs), so an added rule shows up here on its own
+function breakFields() {
+  const box = $('set-brk'), pick = document.createElement('select'), rule = rulesFor('break').find(r => r.id === settings.brk.id);
+  const change = spec => { settings.brk = ruleSpec('break', spec); persist(); clearFresh(); loadLines(); };
+  pick.setAttribute('aria-label', 'Bruchregel');
+  rulesFor('break').forEach(r => pick.add(new Option(r.label, r.id, false, r.id === rule.id)));
+  pick.addEventListener('change', () => { change({ id: pick.value }); breakFields(); });
+  box.replaceChildren(pick, ...Object.entries(rule.params).map(([k, p]) => {
+    const l = document.createElement('label'), i = document.createElement('input');
+    Object.assign(i, { type: 'number', min: p.min ?? '', step: p.step ?? 'any', value: settings.brk[k] });
+    i.addEventListener('change', () => { change({ ...settings.brk, [k]: i.value === '' ? NaN : +i.value }); i.value = settings.brk[k]; });
+    l.append(`${p.label} `, i); return l;
+  }));
+}
+breakFields();
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
@@ -640,7 +659,7 @@ $('set-reset').addEventListener('click', () => {
   const fav = settings.favorites;
   Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav });
   persist(); SET_FIELDS.forEach(([id, , get]) => $(id).value = get()); $('set-prefetch').checked = settings.prefetch;
-  makeCaches(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
+  makeCaches(); breakFields(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
 });
 
 // ---- start ------------------------------------------------------------------------------------------------

@@ -9,7 +9,8 @@ import { rollovers, advanceHistoric, inPause, isOrderLocked, lastSettledDay, pre
 import { holidays as holidaysOf } from './holidays.mjs';
 import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.mjs';
 import { upcast } from './migrate.mjs';
-import { processBar, afterBar, exitsWhenFlat, autoExitSteps, autoExitReason, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
+import { STOP_DEFAULT } from './rules.mjs';
+import { processBar, afterBar, exitsWhenFlat, autoExitSteps, autoExitReason, exitRule, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
 
 export const ROLL_ALARM = 5; // candles before the contract end from which an open position raises the roll alarm
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
@@ -21,6 +22,7 @@ export const DEFAULT_PARAMS = {
   fee: 2.5,                                               // USD per contract and side
   range: { from: '2015-01-01', to: '2025-12-31' },
   history: HISTORY,
+  exits: { days: 3, rule: STOP_DEFAULT },                 // automatic exit: last days of a contract, stop rule (rules.mjs)
 };
 
 // candidate start days: HISTORY bars before, not the last bar, not in the pause, inside the range; a market whose
@@ -178,7 +180,7 @@ export function sessionView(state, { markets, events, now }) {
   const legs = start.data.legs.map(l => {
     const bars = markets[l.market].bars, leg = state.legs[l.market], labels = dates.slice(maxDay - leg.day);
     const left = candlesToContractEnd(bars, markets[l.market].rolls, leg.day), hasNext = !!markets[l.market].rolls?.some(r => r[0] > bars[Math.min(leg.day + 1, bars.length - 1)].d);
-    return { market: l.market, position: { ...leg.position }, rollPlanned: !!state.rollPlan?.[l.market], autoExit: autoExitReason(state, l.market, bars, markets[l.market].rolls),
+    return { market: l.market, position: { ...leg.position }, exitRule: exitRule(state, l.market), rollPlanned: !!state.rollPlan?.[l.market], autoExit: autoExitReason(state, l.market, bars, markets[l.market].rolls),
       rollIn: hasNext && leg.position.qty && left <= ROLL_ALARM ? left : null, pauseIn: upcomingPause(bars, leg.day),
       factor: factorOn(markets[l.market].rolls, bars[leg.day].d),
       ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: left,

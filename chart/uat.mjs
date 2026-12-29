@@ -11,6 +11,7 @@ import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
 import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
 import { placeOrder, cancelOrder, modifyOrder, planRoll, setAutoExit } from './uat/core/orders.mjs';
+import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT, BREAK_OLD, STOP_DEFAULT } from './uat/core/rules.mjs';
 import { riskSize, trades, stats } from './uat/core/trades.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
 import { dbStore } from './uat/core/dbstore.mjs';
@@ -20,7 +21,7 @@ import { exportBackup, importBackup } from './uat/core/backup.mjs';
 const RULESET = 2, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true });
+const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '1–3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
@@ -28,11 +29,11 @@ const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['
 // the typical daily range), the value per market comes from its market file; lines exist for deviation −0.5/+2 only.
 // A new account takes the rules from the chart settings and pins them.
 const rulesOf = c => ({ space: c.space === 'lin' ? 'lin' : 'log', level: Math.max(0, Math.min(2, c.level ?? 1)), ratio: c.ratio ?? 0.15,
-  lengths: [...(c.lengths ?? ['q'])], sides: [...(c.sides ?? ['u', 'l'])], near: c.near ?? 0.5 });
+  lengths: [...(c.lengths ?? ['q'])], sides: [...(c.sides ?? ['u', 'l'])], near: c.near ?? 0.5, brk: ruleSpec('break', c.brk ?? BREAK_OLD) });
 const rulesText = r => `Linien ${SPACES.find(x => x[0] === r.space)[1]}, Toleranz ${LEVELS[r.level]} (je Markt ${['2,5', '5', '10'][r.level]} % der typischen Tagesspanne), ` +
   `Deviation −0,5 / +2, min_ratio ${num(r.ratio)}, ` +
   `Längen ${['5', '1', 'q', 's'].filter(l => r.lengths.includes(l)).map(l => LEN_TXT[l]).join(', ') || 'keine'}, ` +
-  `Seiten ${r.sides.length === 2 ? 'beide' : r.sides[0] === 'u' ? 'Angebot' : 'Nachfrage'}, Nähe ${num(r.near)} Tagesspannen`;
+  `Seiten ${r.sides.length === 2 ? 'beide' : r.sides[0] === 'u' ? 'Angebot' : 'Nachfrage'}, Nähe ${num(r.near)} Tagesspannen, Bruch: ${ruleText('break', r.brk)}`;
 // tolerance of a market under the rules, as text
 const tolText = (mk, r) => { const t = mk?.tol?.[r.space]?.[r.level]; return t == null ? '–' : r.space === 'log' ? `${num(t, 3)} %` : `${t} Ticks`; };
 const sameRules = (a, b) => JSON.stringify(rulesOf(a)) === JSON.stringify(rulesOf(b));
@@ -68,14 +69,14 @@ async function loadMarket(sym) {
   return marketCache.get(sym);
 }
 // { set, raw }: the tolerance set of a market for a price space and step, and its decoded lines (null without file)
-async function loadLines(sym, { space, level }) {
-  const key = `${sym}|${space}|${level}`;
+async function loadLines(sym, { space, level, brk }) {
+  const key = `${sym}|${space}|${level}|${JSON.stringify(brk)}`;
   if (!lineCache.has(key)) lineCache.set(key, (async () => {
     const mk = await loadMarket(sym), tol = mk.tol?.[space]?.[level];
     if (tol == null) return null;
     const r = await fetch(`v3/lines_${sym}_${space}.txt`);
     if (!r.ok) return null;
-    const set = await decodeTolerance(await r.text(), tol);
+    const file = await decodeTolerance(await r.text(), tol), set = file && applyBreaks(file, brk, { bars: mk.bars, tick: mk.tick, space, tol });
     return set ? { set, raw: decodeRows(set.l, { bars: mk.bars, tick: mk.tick, space }) } : null;
   })().catch(() => null));
   return lineCache.get(key);
@@ -241,6 +242,8 @@ async function showSession(id) {
           { title: 'Steigende Widerstände und fallende Unterstützungen grau und blass zeichnen; Signale geben nur fallende Widerstände und steigende Unterstützungen' })),
       h('div', { class: 'group ratio' }, h('span', {}, 'Toleranz'), tolIn, tolOut),
       h('div', { class: 'group' }, h('span', {}, 'Linien'), ...SPACES.map(([sp, t]) => chip(t, vr.space === sp, () => { vr.space = sp; reloadLines(); }))),
+      h('div', { class: 'group' }, h('span', {}, 'Bruch'), ...rulesFor('break').map(r => chip(r.label, vr.brk.id === r.id, () => {
+        vr.brk = ruleSpec('break', acct.brk.id === r.id ? acct.brk : chartSettings.brk.id === r.id ? chartSettings.brk : { id: r.id }); reloadLines(); }, { title: ruleText('break', { id: r.id }) }))),
       h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, d === DEV, () => {},
         d === DEV ? {} : { disabled: true, title: 'Für diese Deviation sind keine Linien gerechnet' }))),
       h('div', { class: 'group ratio' }, h('span', {}, 'min_ratio'), ratioIn, ratioOut),
@@ -373,10 +376,18 @@ async function showSession(id) {
       await persist([...events, await planRoll(events, await replay(events), { market, on, now: clock(), holidays: hs })]); await tick(true);
     } catch (e) { orderNote.textContent = `Nicht gerollt: ${e.message}`; }
   }
+  // stop rule of the automatic exit: a choice only when there is more than one, its parameters as number fields
+  const exitSpec = { ...(start.params?.exits?.rule ?? STOP_DEFAULT) }, exitBox = h('span', { class: 'uat-rule' });
+  const drawExitBox = () => exitBox.replaceChildren(...[
+    rulesFor('stop').length > 1 ? h('select', { class: 'uat-px', 'aria-label': 'Stop-Regel', onchange: e => { for (const k in exitSpec) delete exitSpec[k]; Object.assign(exitSpec, ruleSpec('stop', { id: e.target.value })); drawExitBox(); } },
+      rulesFor('stop').map(r => h('option', { value: r.id, selected: r.id === exitSpec.id }, r.label))) : null,
+    ...Object.entries(rulesFor('stop').find(r => r.id === exitSpec.id).params).map(([k, p]) => h('label', {}, ` ${p.label} `,
+      h('input', { type: 'number', class: 'uat-px', min: p.min, step: p.step, value: exitSpec[k], onchange: e => { exitSpec[k] = ruleSpec('stop', { ...exitSpec, [k]: e.target.value === '' ? NaN : +e.target.value })[k]; e.target.value = exitSpec[k]; render(); } })))].filter(Boolean));
+  drawExitBox();
   async function autoExit(on) {
     try {
       onlyToday();
-      await persist([...events, ...await setAutoExit(events, await replay(events), { market: cur, on, ...mkMap[cur], now: clock(), holidays: hs })]);
+      await persist([...events, ...await setAutoExit(events, await replay(events), { market: cur, on, rule: exitSpec, ...mkMap[cur], now: clock(), holidays: hs })]);
       orderNote.textContent = on ? 'Auto-Ausstieg an: Der Stop folgt jeder Kerze.' : 'Auto-Ausstieg aus: Der Stop bleibt, wo er ist.'; await tick(true);
     } catch (e) { orderNote.textContent = `Nicht geändert: ${e.message}`; }
   }
@@ -394,9 +405,9 @@ async function showSession(id) {
     if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
     const leg = v.legs.find(l => l.market === cur), auto = leg.autoExit;
     orderList.replaceChildren(...[
-      leg.position.qty ? h('p', { class: 'help' }, h('button', { class: 'chip', 'aria-pressed': String(!!auto), disabled: off || auto === 'contract', onclick: () => serial(() => autoExit(!auto)) }, 'Auto-Ausstieg (Stab für Stab)'), ' ',
+      leg.position.qty ? h('p', { class: 'help' }, h('button', { class: 'chip', 'aria-pressed': String(!!auto), disabled: off || auto === 'contract', onclick: () => serial(() => autoExit(!auto)) }, `Auto-Ausstieg (${ruleText('stop', auto ? leg.exitRule : exitSpec)})`), ' ', auto ? null : exitBox, ' ',
         auto === 'contract' ? 'läuft, weil der Kontrakt endet. Mit „Rollen“ oben geht der Stop zurück an seinen alten Platz.'
-          : 'zieht den Stop nach jeder Kerze an ihr Tief (long) oder Hoch (short). Innenstäbe zählen nicht, zurück geht er nie.') : null,
+          : 'zieht den Stop nach jeder Kerze nach, zurück geht er nie.') : null,
       mine.length ? h('ul', {}, mine.map(o => {
         const pin = ['limit', 'stop', 'stopLimit'].includes(o.type) ? h('input', { type: 'number', step: 'any', value: o.price, 'aria-label': 'neuer Preis', class: 'uat-px' }) : null;
         return h('li', {}, orderText(o), ' ', pin, pin ? h('button', { class: 'chip', disabled: off, onclick: () => { const px = +pin.value; serial(() => modify(o.id, px)); } }, 'Preis ändern') : null, ' ',
@@ -408,10 +419,11 @@ async function showSession(id) {
   }
   // lines of the current market for the view's tolerance and deviation
   async function reloadLines() {
-    const sym = cur, key = `${vr.space}|${vr.level}`;
+    const lineKey = () => `${vr.space}|${vr.level}|${JSON.stringify(vr.brk)}`;
+    const sym = cur, key = lineKey();
     lines = null; render();
     const ls = await loadLines(sym, vr);
-    if (cur === sym && `${vr.space}|${vr.level}` === key) { lines = ls?.raw ?? null; render(); }
+    if (cur === sym && lineKey() === key) { lines = ls?.raw ?? null; render(); }
   }
 
   frameCompact(
@@ -529,7 +541,7 @@ async function showSession(id) {
       notes.push(h('p', { class: `uat-note gm${l.rollPlanned ? '' : ' call'}` }, h('b', {}, `Spielleiter (${marketName(l.market)}): `),
         l.rollPlanned ? `Der Kontrakt endet ${when}. Deine Position wird dann gerollt, der Schutz-Stop geht mit. `
           : `Der Kontrakt endet ${when}. Rollst du nicht, wird deine Position (${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}) ` +
-            (l.autoExit ? 'geschlossen: Der Auto-Ausstieg läuft, der Stop folgt jeder Kerze, spätestens der letzte Schlusskurs gilt. ' : 'geschlossen: in den letzten 3 Tagen Stab für Stab, spätestens zum letzten Schlusskurs. '),
+            (l.autoExit ? 'geschlossen: Der Auto-Ausstieg läuft, der Stop folgt jeder Kerze, spätestens der letzte Schlusskurs gilt. ' : 'geschlossen: in den letzten Tagen mit Auto-Ausstieg, spätestens zum letzten Schlusskurs. '),
         h('button', { class: 'chip', disabled: v.locked || look > 0, onclick: () => serial(() => roll(l.market, !l.rollPlanned)) }, l.rollPlanned ? 'Doch nicht rollen' : 'Rollen')));
     }
     banner.replaceChildren(...notes);
@@ -600,6 +612,7 @@ async function showSession(id) {
   });
   reset();
   await tick(true);
+  showFields();
   await select(cur);
   // arrow keys look back and forward (never past today: a new candle needs the button)
   const onKey = e => {
@@ -627,10 +640,10 @@ function eventText(e) {
         (e.data.protect != null ? `, Schutz-Stop ${num(e.data.protect)}` : '') +
         (e.data.sizing && Math.abs(e.data.sizing.suggested - e.data.qty) > 1e-9 ? ` (Vorschlag für ${e.data.sizing.pct} %: ${num(e.data.sizing.suggested)})` : '');
     case 'roll.plan': return `${m}${e.data.on ? 'wird am Kontraktende gerollt' : 'wird doch nicht gerollt'}`;
-    case 'exit.auto': return `${m}Auto-Ausstieg ${e.data.on ? 'an' : 'aus'}`;
+    case 'exit.auto': return `${m}Auto-Ausstieg ${e.data.on ? `an${e.data.rule ? ': ' + ruleText('stop', e.data.rule) : ''}` : 'aus'}`;
     case 'position.roll': return `${m}in den neuen Kontrakt gerollt zu ${num(e.data.price)} (Gebühr ${num(e.data.fee)} $)`;
     case 'order.cancel': return `Order ${e.data.id} gelöscht (${e.data.reason ?? ''})`;
-    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : e.data.trail ? `Schutz-Stop ${e.data.id} nachgezogen auf ${num(e.data.price)} (Stab für Stab${e.data.trail === 'contract' ? ', Kontrakt endet' : ''})` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert${e.data.price != null ? ' auf ' + num(e.data.price) : ''}`;
+    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : e.data.trail ? `Schutz-Stop ${e.data.id} nachgezogen auf ${num(e.data.price)} (Auto-Ausstieg${e.data.trail === 'contract' ? ', Kontrakt endet' : ''})` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert${e.data.price != null ? ' auf ' + num(e.data.price) : ''}`;
     case 'checkpoint': return 'Kontrollpunkt';
     default: return e.type;
   }

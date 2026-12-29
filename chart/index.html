@@ -32,6 +32,9 @@
   .chip.fav { font-size: 15px; padding: 3px 9px; }
   .chip.fav[aria-pressed="true"] { background: var(--surface); color: #d9a400; border-color: #d9a400; }
   .setgrid { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; margin: 8px 0; font-size: 12px; }
+  #set-brk { display: grid; gap: 4px; }
+  #set-brk select { font: 12px var(--sans); padding: 3px 4px; min-width: 0; }
+  #set-brk label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .setgrid input[type=number] { width: 5.5em; font: 12px var(--mono); padding: 3px 4px; border: 1px solid var(--grid); border-radius: 4px; background: var(--surface); color: var(--ink); }
   .setnote { font-size: 12px; color: var(--ink-3); margin: 6px 0 0; min-height: 1em; }
   .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -245,6 +248,8 @@ canvas.uat-cv.marking { cursor: crosshair; }
         <span><input type="number" id="set-sig-a" min="20" step="5"> / <input type="number" id="set-sig-b" min="0" step="5"></span>
         <label for="set-near">Nähe (Anteil der Tagesspanne)</label>
         <span><input type="number" id="set-near" min="0.05" max="3" step="0.05"></span>
+        <span>Bruch einer Linie</span>
+        <span id="set-brk"></span>
         <label for="set-week">Wochenkerzen ab / Monatskerzen ab (Tage im Ausschnitt)</label>
         <span><input type="number" id="set-week" min="60" step="10"> / <input type="number" id="set-month" min="120" step="50"></span>
         <label for="set-ret">Märkte im Speicher</label>

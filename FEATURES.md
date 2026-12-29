@@ -84,11 +84,13 @@ Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brau
 
 ## Swaplines
 
-### Bruchregel (entschieden 2026-12-29)
-Bruch = zwei Schlusskurse in Folge jenseits der Linie; Dochte dürfen durchstechen. Bisher endet eine Linie am ersten
-Bar jenseits der Linie (Docht reicht). Auswertung 43 Märkte: Fehlbrüche Docht 76 %, ein Schluss 65 %, zwei Schlüsse
-55 %, zwei Schlüsse besser in 43 von 43 Märkten. Umsetzung in bin/lines_merge.rb, danach alle v3-Dateien neu rechnen
-(nur der Ruby-Schritt) und hochladen. Offen: Deckel für die Dochttiefe.
+### Bruchregel (umgesetzt 2026-12-29)
+Bruch = zwei Schlusskurse in Folge jenseits von Linie + Toleranz, oder sofort ein Schluss ab ¾ Tagesspanne (20 Tage)
+jenseits der Linie; Dochte dürfen durchstechen. Grundlage: 25.715 erste Schlüsse in 43 Märkten, Fehlbruch (Schluss
+binnen 10 Tagen zurück) zwei Schlüsse 55 %, ein Schluss ab ¾ Tagesspanne 47 %, darunter 61–76 %.
+Austauschbare Regel mit Parametern (uat/core/rules.mjs, `addRule`), beim Laden angewendet; die v3-Dateien bleiben
+unverändert und halten den ersten Docht. Konten halten ihre Regel fest, ältere Konten die alte (Docht).
+Offen: Deckel für die Dochttiefe (wäre eine weitere Regel).
 
 ### Fächer anzeigen
 Linien derselben Seite durch dieselben Punkte = ein Fächer (Technik fertig: groupFans in chart/core.mjs, getestet).

@@ -27,6 +27,10 @@ Kontrakt rechnet mit seinem Faktor). Ohne Entscheidung läuft in den letzten 3 K
 letzten Schlusskurs wird geschlossen. Auto-Ausstieg „Stab für Stab“ (`exit.auto`, `trailStop`): Stop 1 Tick hinter der
 letzten Kerze, die kein Innenstab ist, nur in Richtung Kurs; je Position einschaltbar.
 
+Austauschbare Regeln (`core/rules.mjs`): `addRule('break' | 'stop', id, { label, params, fn })`. Gespeichert wird nur
+`{ id, …Parameter }`; Felder in Chart und UAT entstehen aus `params`. Die Funktionen sehen nur heute und die
+Vergangenheit. Eine benutzte Regel nicht mehr ändern, sondern unter neuer id anlegen (Konten halten ihre Regel fest).
+
 Ereignistypen: `session.start`, `order.place`, `order.modify`, `order.cancel`, `order.stash`, `order.restore`,
 `order.autocancel` (Spielleiter vor der Pause), `fill`, `day.settle`, `pause.skip`, `ruleset.change`, `checkpoint`,
 `margin.call`, `margin.clear`, `roll.plan`, `position.roll`, `exit.auto`.
