@@ -1,5 +1,5 @@
-// Exchangeable rules ("lambdas") for two questions: when is a line broken (kind "break"), and where does the automatic
-// exit put the stop (kind "stop"). A rule is a small function plus its parameters with defaults; a setting or account
+// Exchangeable rules ("lambdas") for three questions: when is a line broken (kind "break"), where does the automatic
+// exit put the stop (kind "stop"), and is there a chart figure today (kind "signal", patterns.mjs). A rule is a small function plus its parameters with defaults; a setting or account
 // only stores the spec { id, ...parameters }. addRule injects a new one, the pages build their fields from `params`.
 // A rule sees the current day and the past only: its helpers take k = candles back (0 = today), never the future.
 // Accounts pin their specs: once a rule is in use do not change what its function does, add a new id instead.
@@ -15,13 +15,14 @@
 // stop: fn(ctx, params) -> stop price, or null for "leave it"
 //   bar(k) candle { o, h, l, c } or undefined, side 'long' | 'short', tick, range (20 days up to today)
 //   The caller only ever moves the stop towards the price.
-const REG = { break: new Map(), stop: new Map() };
+// signal: chart figures, see patterns.mjs. Extra fields of a rule (group, names …) are kept as they are.
+const REG = { break: new Map(), stop: new Map(), signal: new Map() };
 
-export function addRule(kind, id, { label, params = {}, fn }) {
+export function addRule(kind, id, { label, params = {}, fn, ...more }) {
   if (!REG[kind]) throw new Error(`unbekannte Regelart ${kind}`);
   if (REG[kind].has(id)) throw new Error(`Regel ${id} gibt es schon`);
   if (typeof fn !== 'function') throw new Error(`Regel ${id} ohne Funktion`);
-  REG[kind].set(id, { id, label: label ?? id, params, fn });
+  REG[kind].set(id, { ...more, id, label: label ?? id, params, fn });
 }
 export const rulesFor = kind => [...REG[kind].values()];
 const ruleOf = (kind, id) => { const r = REG[kind].get(id); if (!r) throw new Error(`Regel ${id} ist hier nicht bekannt`); return r; };

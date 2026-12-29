@@ -84,18 +84,18 @@ Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brau
 
 ## Signale
 
-### Chartfiguren als Signal (2026-12-29)
-Japanische Kerzenmuster (gelten an einem Tag) und amerikanische Chartfiguren (gelten über einen Zeitraum) sollen als
-Signal zählen, wenn ihre Konstellation erfüllt ist. Gebaut als austauschbare Regeln wie Bruch und Stop
-(uat/core/rules.mjs, neue Art „signal“ mit Parametern); eine Regel sieht nur heute und die Vergangenheit.
-- Ergebnis je Figur: Name, Richtung, von–bis, Auslöser (Preis), Punkt, an dem sie ungültig wird (= Vorschlag Schutz-Stop)
-- Kerzen: Hammer / Hanging Man, Shooting Star / Inverted Hammer, Doji, Engulfing, Harami, Piercing / Dark Cloud,
-  Morning / Evening Star, Three White Soldiers / Black Crows, Marubozu, Tweezer
-- Figuren: 1-2-3 (auch auf mehreren Ebenen), Doppel- und Dreifachtop/-boden, Schulter-Kopf-Schulter, Dreiecke, Keile,
-  Flaggen, Rechteck, Cup and Handle; dazu Innen- und Außenstab, NR7, Kurslücken
-- Dreiecke, Keile und Rechtecke lassen sich aus vorhandenen Swaplines ableiten (Schere)
-- Figur gilt erst am Tag, an dem sie erkennbar ist (Wendepunkte brauchen Folgekerzen): kein Vorgriff
-- jede Figur einzeln gegen Zufall in gleicher Trendrichtung messen, Zusammentreffen (Figur an einer Swapline) getrennt
+### Chartfiguren als Signal (umgesetzt 2026-12-29)
+Japanische Kerzenmuster und amerikanische Chartfiguren zählen an dem Tag als Signal, an dem sie erkennbar sind.
+25 austauschbare Regeln (uat/core/patterns.mjs, Art „signal“ in rules.mjs), jede für long und gespiegelt für short; sie
+liefern Auslöser und Ungültig-Punkt. Anzeige in Chart und UAT über chart/figures.mjs, umschaltbar nach Gruppe, Größe und
+„nur an Swapline“. Wendepunkte auf drei Ebenen (ab 1,5 / 3 / 6 Tagesspannen).
+Messung (118.903 Einstiege, 43 Märkte; Einstieg am Auslöser binnen 5 Tagen, Stop am Ungültig-Punkt, höchstens 20 Tage,
+gegen Zufall in gleicher Trendlage mit gleich weitem Stop):
+- 1-2-3 mittel: +0,10 R gegen Zufall (±0,06; n 1.695; bis 2014 +0,14, ab 2015 +0,06; long +0,11, short +0,09)
+- alle übrigen Figuren: kein belegter Unterschied; Dreieck an Swapline +0,13 (±0,11, n 834), nachträglich ausgesucht
+- NR7 und Doji: Ergebnis hängt davon ab, ob am Einstiegstag Tief oder Einstieg zuerst kam; mit Tageskerzen offen
+- an Swapline insgesamt 0,00 R gegen Zufall, abseits −0,06 (±0,05)
+Offen: Lesart 1-2-3 vom User bestätigen lassen; Figur ins Ticket übernehmen; Grund des Trades im Protokoll festhalten.
 
 ### Trades halten und abstoßen (Auswertung 2026-12-29)
 3.183 Ausbrüche in Richtung 200-Tage-Trend: nach 5 Tagen im Minus raus und sonst mit festem Stop halten +0,25 R, Stab

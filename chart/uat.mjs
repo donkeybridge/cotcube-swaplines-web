@@ -6,6 +6,7 @@
 // Practice accounts: the next candle on a button press instead of real time; both kinds can look back candle by candle.
 // Accounting (phase 7): protective stop required for entries, size for 1 % risk, trades in R and Van Tharp statistics.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
+import { figureLayer, drawFigures, figText, figChips, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
@@ -21,7 +22,7 @@ import { exportBackup, importBackup } from './uat/core/backup.mjs';
 const RULESET = 2, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT });
+const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT });
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '1–3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
@@ -196,6 +197,10 @@ async function showSession(id) {
   let cur = syms[0], lines = null, marking = false;
   const pins = new Set();
   let counterGrey = chartSettings.counterGrey !== false;
+  let figs = cleanFigs(chartSettings.figs), focus = null; // chart figures: view only; focus = candle under the mouse
+  const layers = Object.fromEntries(syms.map(s => [s, figureLayer(mks[s].bars, mks[s].tick)]));
+  const figOpt = () => ({ ratio: vr.ratio, near: vr.near }), figsOf = i => { layers[cur].setLines(lines, figOpt()); return layers[cur].day(i, figs, figOpt()); };
+  const figNote = h('p', { class: 'note' });
   let span = 250, back = 0; // visible bars, bars between the right edge and today (negative: free space after today)
   let yOff = 0; // vertical shift of the price window, in visible price ranges (dragging up shows higher prices)
 
@@ -244,6 +249,7 @@ async function showSession(id) {
       h('div', { class: 'group' }, h('span', {}, 'Linien'), ...SPACES.map(([sp, t]) => chip(t, vr.space === sp, () => { vr.space = sp; reloadLines(); }))),
       h('div', { class: 'group' }, h('span', {}, 'Bruch'), ...rulesFor('break').map(r => chip(r.label, vr.brk.id === r.id, () => {
         vr.brk = ruleSpec('break', acct.brk.id === r.id ? acct.brk : chartSettings.brk.id === r.id ? chartSettings.brk : { id: r.id }); reloadLines(); }, { title: ruleText('break', { id: r.id }) }))),
+      h('div', { class: 'group' }, h('span', {}, 'Figuren'), ...figChips(figs).map(([, t, on, next, title]) => chip(t, on, () => { figs = next; render(); }, { title }))),
       h('div', { class: 'group' }, h('span', {}, 'Deviation'), ...DEVS.map(([d, t]) => chip(t, d === DEV, () => {},
         d === DEV ? {} : { disabled: true, title: 'Für diese Deviation sind keine Linien gerechnet' }))),
       h('div', { class: 'group ratio' }, h('span', {}, 'min_ratio'), ratioIn, ratioOut),
@@ -435,7 +441,7 @@ async function showSession(id) {
     h('div', { class: 'chart' }, canvas, tip, h('div', { class: 'zoombtns' },
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
     h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt waagerecht (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien) und senkrecht, Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
-    rulesNote,
+    figNote, rulesNote,
     orderPanel, statsPanel,
     h('section', { class: 'panel' }, h('h2', {}, 'Sicherung'),
       h('div', { class: 'chips' },
@@ -555,7 +561,14 @@ async function showSession(id) {
     updateSize();
     renderStats();
     canvas.classList.toggle('marking', marking);
-    geo = draw(canvas, bars(), lines, mks[cur].bars.length, win(), vr, pins, counterGrey, look ? [] : v.orders.filter(o => o.market === cur), yOff);
+    drawChart(v);
+    const day = bars().length - 1, dec = mks[cur].dec ?? 2, now5 = [];
+    for (let i = day; i > day - 5; i--) for (const x of figsOf(i)) now5.push(`${dmy(bars()[i].d)} ${figText(x, p => num(p, dec))}`);
+    figNote.textContent = figs.groups.length ? `Chartfiguren der letzten 5 Kerzen: ${now5.join(' · ') || 'keine'}` : '';
+  }
+  function drawChart(v = view) {
+    layers[cur].setLines(lines, figOpt());
+    geo = draw(canvas, bars(), lines, mks[cur].bars.length, win(), vr, pins, counterGrey, look ? [] : v.orders.filter(o => o.market === cur), yOff, { layer: layers[cur], f: figs, opt: figOpt(), focus });
   }
   // window [a, b] of bar indices; b may lie up to half a window beyond today (free space for the lines' course)
   let geo = null;
@@ -590,7 +603,7 @@ async function showSession(id) {
     }
     drag = null; canvas.classList.remove('drag');
   });
-  canvas.addEventListener('pointerleave', () => { tip.hidden = true; });
+  canvas.addEventListener('pointerleave', () => { tip.hidden = true; if (focus !== null) { focus = null; drawChart(); } });
   canvas.addEventListener('pointermove', e => {
     if (!geo) return;
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left;
@@ -603,9 +616,11 @@ async function showSession(id) {
       }
       return;
     }
-    const b = bars()[geo.index(x)];
+    const at = geo.index(x), b = bars()[at];
+    if (at !== focus) { focus = at; drawChart(); }
     if (!b) { tip.hidden = true; return; }
-    tip.replaceChildren(h('b', {}, dmy(b.d)), h('br'), `O ${num(b.o, geo.dec)}  H ${num(b.h, geo.dec)}`, h('br'), `L ${num(b.l, geo.dec)}  C ${num(b.c, geo.dec)}`);
+    tip.replaceChildren(h('b', {}, dmy(b.d)), h('br'), `O ${num(b.o, geo.dec)}  H ${num(b.h, geo.dec)}`, h('br'), `L ${num(b.l, geo.dec)}  C ${num(b.c, geo.dec)}`,
+      ...figsOf(at).flatMap(q => [h('br'), figText(q, p => num(p, mks[cur].dec ?? 2))]));
     tip.hidden = false;
     tip.style.left = `${Math.max(8, Math.min(x + 14, r.width - tip.offsetWidth - 8))}px`;
     tip.style.top = `${Math.max(8, e.clientY - r.top - 70)}px`;
@@ -650,7 +665,7 @@ function eventText(e) {
 }
 
 // --- lines and drawing ----------------------------------------------------------------------------------------
-function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = [], yOff = 0) {
+function draw(canvas, vb, raw, N, { a, b: last }, rules, pins = new Set(), counterGrey = false, orders = [], yOff = 0, figs = null) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -714,6 +729,7 @@ for (const o of orders) for (const [px, tag] of [[o.price, o.type === 'limit' ? 
     const bw = Math.max(1, xw * 0.6), y0 = Y(Math.max(b.o, b.c)), y1 = Y(Math.min(b.o, b.c));
     g.fillRect(x - bw / 2, y0, bw, Math.max(1, y1 - y0));
   }
+  if (figs) drawFigures(g, figs.layer, vb, { ...figs, a, b: end, X, Y, xw, col, font: '"IBM Plex Mono", monospace' });
   g.restore();
   const dec = Math.max(0, Math.min(6, Math.ceil(-Math.log10((hi - lo) / 400))));
   return { xw, dec, segs, ph: H - pad.t - pad.b, index: x => Math.max(a, Math.min(end, a + Math.floor((x - pad.l) / xw))) };

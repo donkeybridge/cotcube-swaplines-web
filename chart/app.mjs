@@ -4,16 +4,18 @@ import {
   decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, createCache, loadSettings, saveSettings,
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
+import { figureLayer, drawFigures, figText, figChips, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
   market: 'GC', tol: 5, dev: '0.5-2', space: 'log', level: 1, lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, cot: 26,
   randomView: [320, 80], signalView: [60, 20], near: 0.5, retention: 3, prefetch: true,
-  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT,
+  favorites: [], lod: { week: 250, month: 1250 }, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT,
 };
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const settings = loadSettings(storage, DEFAULTS);
 try { settings.brk = ruleSpec('break', settings.brk); } catch { settings.brk = BREAK_DEFAULT; } // e.g. a rule that no longer exists
+settings.figs = cleanFigs(settings.figs);
 const persist = () => saveSettings(storage, settings);
 
 // tolerance: three steps per market and price space (market file "tol": lin in ticks, log in percent); lines are
@@ -33,7 +35,8 @@ const curDev = DEV;
 const tolsOf = (space = curSpace) => MK?.tol?.[space] ?? [];
 const curTolOf = () => tolsOf()[curLevel];
 const tolText = (t = curTolOf()) => t == null ? '–' : curSpace === 'log' ? `${num(t, 3)} %` : `${t} Ticks = ${num(t * TICK)}`;
-let curSet = null, curRaw = [];
+let curSet = null, curRaw = [], figures = null; // figures: chart figures of the current market
+const figOpt = () => ({ ratio: sel.ratio, near: settings.near });
 let asOf = null, showFuture = false, pinMode = false;
 const pinned = new Set(), pendingPins = new Set();
 let hover = null, activeRow = null, mouse = null, lastVis = [], byKey = new Map();
@@ -286,6 +289,12 @@ function draw() {
     else { ctx.moveTo(x1, y + sz); ctx.lineTo(x1 - sz, y - sz * 0.7); ctx.lineTo(x1 + sz, y - sz * 0.7); }
     ctx.closePath(); ctx.fill();
   });
+  if (figures && level.unit !== 'month') { // weekly candles: only the larger figures
+    figures.setLines(curRaw, figOpt());
+    const taken = new Set(cot.map(c => `${c.pub}${c.n > 0 ? 'long' : 'short'}`));
+    drawFigures(ctx, figures, bars, { a: Math.ceil(view.a), b: Math.min(lb, Math.floor(view.b)), X: S.x, Y: S.y, xw: pxPerBar, f: level.unit === 'day' ? settings.figs : { ...settings.figs, groups: settings.figs.groups.filter(g => g === '123' || g === 'figuren') }, opt: figOpt(), col: css, font: css('--mono'),
+      focus: mouse?.i ?? null, skip: (i, dir) => taken.has(`${i}${dir}`) ? 2 * sz + 2 : 0 });
+  }
   if (mouse) {
     ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
     const x = Math.round(S.x(mouse.i)) + 0.5;
@@ -408,6 +417,7 @@ cv.addEventListener('pointermove', ev => {
   cot.filter(c => (c.pub === i || c.rep === i) && c.pub <= lastBar()).forEach(c => {
     html += `<br>—<br><b>COT netto ${cotLb} W: ${c.n > 0 ? '+' : ''}${c.n} ${c.n > 0 ? '▲ bullish' : '▼ bearish'}</b><br>Stand Di ${fmt(c.rd)}, bekannt ab ${fmt(bars[c.pub].d)}`;
   });
+  if (figures && i <= lastBar()) figures.day(i, settings.figs, figOpt()).forEach(x => { html += `<br>—<br><b>${figText(x, num).replace(':', '</b><br>')}`; });
   const l = hover !== null && byKey.get(hover);
   if (l) html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
     `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
@@ -614,7 +624,7 @@ async function loadMarket(sym, date) {
   TICK = MK.tick; DEC = MK.dec;
   const idx = new Map(bars.map((b, i) => [b.d, i]));
   rolls = MK.rolls.map(([d, from, to]) => [idx.get(d), from, to]).filter(r => r[0] !== undefined);
-  prepareCot(); buildDropdown();
+  prepareCot(); buildDropdown(); figures = figureLayer(bars, TICK);
   $('title').textContent = `${MK.name} (${MK.sym}) – Swaplines ${MK.from.slice(0, 4)}–${MK.to.slice(0, 4)}`;
   $('eyebrow').textContent = `${MK.sym} · ${MK.cat} · Tageskerzen · Fenster = ganze Historie`;
   curSet = null; curRaw = []; pinned.clear(); hover = null; activeRow = null; tableKey = ''; aggKey = '';
@@ -649,6 +659,16 @@ function breakFields() {
   }));
 }
 breakFields();
+// chart figures: groups, sizes, only at a swapline
+function figButtons() {
+  $('figs').replaceChildren(...figChips(settings.figs).map(([, text, on, next, title]) => {
+    const b = document.createElement('button');
+    Object.assign(b, { className: 'chip', textContent: text, title }); b.setAttribute('aria-pressed', on);
+    b.addEventListener('click', () => { settings.figs = next; persist(); figButtons(); draw(); });
+    return b;
+  }));
+}
+figButtons();
 $('set-prefetch').checked = settings.prefetch;
 $('set-prefetch').addEventListener('change', ev => { settings.prefetch = ev.target.checked; persist(); });
 $('set-save').addEventListener('click', () => {
@@ -659,7 +679,7 @@ $('set-reset').addEventListener('click', () => {
   const fav = settings.favorites;
   Object.assign(settings, structuredClone(DEFAULTS), { favorites: fav });
   persist(); SET_FIELDS.forEach(([id, , get]) => $(id).value = get()); $('set-prefetch').checked = settings.prefetch;
-  makeCaches(); breakFields(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
+  makeCaches(); breakFields(); figButtons(); loadLines(); $('set-note').textContent = 'Standardwerte wiederhergestellt (Favoriten bleiben).';
 });
 
 // ---- start ------------------------------------------------------------------------------------------------
