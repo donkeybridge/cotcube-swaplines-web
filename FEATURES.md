@@ -89,6 +89,12 @@ melden und als Signal/Filter auswerten wie COT.
 - weitere: Frost (KC Brasilien, OJ Florida), Dürre, OPEC-Überraschungen, Kriege, Streiks, Pandemie.
 Achtung Vorgriff: für das Spiel nur, was am Spieltag bekannt war (Advisories statt Best Track).
 
+### Durchspielen im Chart, mehrere Strategien nebeneinander (2026-12-29)
+Wunsch des Users, Bild: eine Subshell. Vom eingestellten Tag im Chart aus einen Trade Kerze für Kerze durchspielen, mit
+Ordereingabe und Stop in verschiedenen Modi; danach zurück an dieselbe Stelle. Nichts wird gespeichert, zählt nicht für live.
+Mehrere Strategien zugleich in eigenen Fenstern; Favoriten auf Knopfdruck starten („4 Favoriten long“).
+Offen: genaue Bedeutung der Favoriten (Strategien oder Märkte), Auswahl der Einstiegs- und Stop-Modi.
+
 ### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
 Vorschlag:
