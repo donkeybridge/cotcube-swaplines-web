@@ -24,7 +24,9 @@ enden seine übrigen Ausstiegsorders (`order.autocancel`, „Position geschlosse
 Kontraktende mit offener Position: ab 5 Kerzen vorher Alarm (`rollIn`). Gerollt wird nur auf Entscheidung des Spielers
 (`roll.plan`, dann `position.roll` zum letzten Schlusskurs: Trade, 1 R und Schutz-Stop bleiben, zwei Gebühren, jeder
 Kontrakt rechnet mit seinem Faktor). Ohne Entscheidung läuft in den letzten 3 Kerzen der Auto-Ausstieg, spätestens zum
-letzten Schlusskurs wird geschlossen. Auto-Ausstieg „Stab für Stab“ (`exit.auto`, `trailStop`): Stop 1 Tick hinter der
+letzten Schlusskurs wird geschlossen. In denselben letzten 3 Kerzen gibt es keinen Einstieg mehr, auch
+kein Nachkaufen und auch nicht bei geplantem Rollen: neue Einstiegsorders werden abgelehnt, wartende laufen am Abend davor
+aus (`entryClosed`, `entriesEnd`). Am Abend der letzten Kerze zählt schon der neue Kontrakt. Auto-Ausstieg „Stab für Stab“ (`exit.auto`, `trailStop`): Stop 1 Tick hinter der
 letzten Kerze, die kein Innenstab ist, nur in Richtung Kurs; je Position einschaltbar.
 
 Austauschbare Regeln (`core/rules.mjs`): `addRule('break' | 'stop' | 'signal', id, { label, params, fn })`. Gespeichert wird nur

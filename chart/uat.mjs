@@ -12,7 +12,7 @@ import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
 import { eventLayer, drawEvents, eventLines, eventTitle, eventValues, evChips, whenText, cleanLevel } from './events.mjs';
 import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
-import { placeOrder, cancelOrder, modifyOrder, planRoll, setAutoExit } from './uat/core/orders.mjs';
+import { placeOrder, cancelOrder, modifyOrder, planRoll, setAutoExit, lastCandles, EXIT_DAYS } from './uat/core/orders.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT, BREAK_OLD, STOP_DEFAULT } from './uat/core/rules.mjs';
 import { riskSize, trades, stats } from './uat/core/trades.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
@@ -89,7 +89,8 @@ async function loadLines(sym, { space, level, brk }) {
 async function signalsOf(sym, rules) {
   const mk = await loadMarket(sym), ls = await loadLines(sym, rules);
   if (!ls) return new Set();
-  return new Set(signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, space: rules.space, from: '1900-01-01', to: '2100-12-31' }).keys());
+  const days = signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, space: rules.space, from: '1900-01-01', to: '2100-12-31' }).keys();
+  return new Set([...days].filter(d => !lastCandles(mk.bars, mk.rolls, d))); // no signal when no entry is allowed
 }
 
 // account screen: no big heading, everything that is needed above the chart in few rows
@@ -309,10 +310,20 @@ async function showSession(id) {
   const statsPanel = h('section', { class: 'panel' }, h('h2', {}, 'Auswertung in R (Van Tharp)'), statsBody);
   const orderNote = h('p', { class: 'uat-note', role: 'status' }), orderList = h('div', { class: 'uat-orders' });
   const send = h('button', { class: 'chip primary', onclick: () => serial(submit) }, 'Order aufgeben');
+  // no entry in the last candles of a contract (orders.mjs); exits stay possible
+  const gateRow = h('p', { class: 'uat-note gm', role: 'status', hidden: true });
+  function updateGate() {
+    const leg = view?.legs.find(l => l.market === cur), entry = f.type.value !== 'oco' && f.role.value === 'entry', shut = !!leg?.entryClosed, left = leg?.contractLeft;
+    gateRow.hidden = !shut || look > 0;
+    if (shut) gateRow.textContent = `Kein Einstieg: Der Kontrakt endet ${left === 1 ? 'mit der nächsten Kerze' : `in ${left} Handelstagen`}. Danach geht es im neuen Kontrakt weiter. Ausstiege sind möglich.`;
+    send.disabled = isLocked() || look > 0 || (entry && shut);
+    f.valid.querySelector('option[value="contract"]').textContent = left == null ? 'bis Kontraktende'
+      : entry ? `bis ${EXIT_DAYS} Tage vor Kontraktende${shut ? '' : ` (noch ${left - EXIT_DAYS})`}` : `bis Kontraktende (noch ${left} Handelstage)`;
+  }
   const evRow = h('p', { class: 'uat-note gm', role: 'status', hidden: true });
   const orderPanel = h('section', { class: 'panel' }, h('h2', {}, 'Orders'),
     h('div', { class: 'uat-ticket' }, lab('Seite', f.side), lab('Typ', f.type), lab('Menge', f.qty), ...Object.values(rows), lab('Gültig', f.valid), lab('Rolle', f.role), send),
-    sizeRow, evRow, orderNote, orderList);
+    sizeRow, gateRow, evRow, orderNote, orderList);
   const showFields = () => {
     const t = f.type.value;
     rows.price.hidden = !['limit', 'stop', 'stopLimit'].includes(t);
@@ -321,7 +332,7 @@ async function showSession(id) {
     rows.offset.hidden = t !== 'line';
     f.side.disabled = t === 'oco'; f.role.disabled = t === 'oco';
     rows.protect.hidden = t === 'oco' || f.role.value !== 'entry';
-    updateSize();
+    updateSize(); updateGate();
   };
   f.type.addEventListener('change', showFields); f.role.addEventListener('change', showFields);
   for (const k of ['price', 'protect', 'qty']) f[k].addEventListener('input', updateSize);
@@ -361,7 +372,7 @@ async function showSession(id) {
         list = [o];
       }
       let ev = events;
-      for (const o of list) ev = [...ev, await placeOrder(ev, await replay(ev), { order: o, now, holidays: hs })];
+      for (const o of list) ev = [...ev, await placeOrder(ev, await replay(ev), { order: o, now, holidays: hs, ...mkMap[o.market] })];
       await persist(ev);
       orderNote.textContent = list.length > 1 ? 'OCO-Ausstieg aufgegeben.' : 'Order aufgegeben.';
       await tick(true);
@@ -411,12 +422,10 @@ async function showSession(id) {
     (o.expires == null ? ' · bis Kontraktende' : '');
   function renderOrders(v) {
     const off = v.locked || look > 0;
-    send.disabled = off;
-    const left = v.legs.find(l => l.market === cur)?.contractLeft;
-    f.valid.querySelector('option[value="contract"]').textContent = left != null ? `bis Kontraktende (noch ${left} Handelstage)` : 'bis Kontraktende';
+    updateGate();
     // the next candle carries an important release: a hint only, trading stays possible
     const big = evs[cur].ahead(v.legs.find(l => l.market === cur).bars.length - 1, 3, 1);
-    evRow.hidden = !big.length || look > 0;
+    evRow.hidden = !big.length || look > 0 || v.legs.find(l => l.market === cur).entryClosed;
     evRow.textContent = `Achtung: Morgen kommt ${big.map(e => e.name).join(' und ')}. Die Order trifft auf die Kerze dieses Termins.`;
     const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
     if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
@@ -672,7 +681,7 @@ function eventText(e) {
     case 'session.start': return `Konto eröffnet, Startkapital ${usd(e.data.startCapital)}`;
     case 'day.settle': return `${m}neue Kerze`;
     case 'pause.skip': return `${m}Feiertagspause übersprungen (${e.data.to - e.data.from + 1} Tage)`;
-    case 'order.autocancel': return e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : e.data.reason === 'Position geschlossen' ? `Order ${e.data.id} gelöscht: Position ist geschlossen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
+    case 'order.autocancel': return e.data.reason === 'Kontrakt läuft aus' ? `Order ${e.data.id} gelöscht: kein Einstieg in den letzten Tagen des Kontrakts` : e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : e.data.reason === 'Position geschlossen' ? `Order ${e.data.id} gelöscht: Position ist geschlossen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
     case 'margin.call': return `Margin Call: Konto ${usd(e.data.equity)} unter ${usd(e.data.maintenance)}`;
     case 'margin.clear': return `Margin Call aufgehoben (${e.data.reason})`;
     case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : e.data.reason === 'Kontraktende' ? ' (Kontraktende, nicht gerollt)' : e.data.reason === 'gleiche Kerze' ? ' (Schutz-Stop schon in der Einstiegskerze erreicht)' : ''}`;
