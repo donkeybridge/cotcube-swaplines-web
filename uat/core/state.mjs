@@ -49,6 +49,7 @@ export function apply(s, ev) {
         if (Math.abs(q) < EPS) { p.qty = 0; p.avg = 0; }
         else if (Math.sign(q) !== Math.sign(p.qty)) { p.qty = q; p.avg = d.price; }
         else p.qty = q;
+        if (!p.qty && s.rollPlan) delete s.rollPlan[d.market];
       }
       s.cash -= d.fee;
       const o = d.orderId != null ? s.orders[d.orderId] : null;
@@ -57,6 +58,15 @@ export function apply(s, ev) {
     }
     case 'day.settle': { const leg = legOf(s, d.market); leg.day = d.i; leg.mark = d.bar.c; leg.factor = d.bar.f ?? null; break; }
     case 'pause.skip': legOf(s, d.market).day = d.to; break;
+    // the player's decision to roll at the contract end (on: false takes it back)
+    case 'roll.plan': legOf(s, d.market); s.rollPlan ??= {}; if (d.on) s.rollPlan[d.market] = true; else delete s.rollPlan[d.market]; break;
+    // out of the old contract and into the new one at the last close: the P&L so far is realised with the old factor
+    case 'position.roll': {
+      const leg = legOf(s, d.market), p = leg.position;
+      s.cash += (d.price - p.avg) / fillFactor(s, leg, d) * p.qty * leg.multiplier - d.fee;
+      p.avg = d.price; if (s.rollPlan) delete s.rollPlan[d.market];
+      break;
+    }
     case 'ruleset.change': s.ruleset = d.to; break;
     case 'margin.call': s.marginCall = { since: ev.ts, equity: d.equity, maintenance: d.maintenance }; break;
     case 'margin.clear': s.marginCall = null; break;

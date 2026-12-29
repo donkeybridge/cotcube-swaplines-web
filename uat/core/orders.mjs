@@ -162,10 +162,23 @@ export function rollBetween(bars, rolls, i, j) {
   return rolls.some(r => r[0] > a && r[0] <= b);
 }
 
-// the last candle before a roll: every order of the market, standing or parked, ends with its contract
-export function contractEnds(state, market) {
-  return [...Object.values(state.orders), ...Object.values(state.stash)].filter(o => o.market === market)
-    .map(o => ({ type: 'order.autocancel', data: { id: o.id, reason: 'Kontraktende' } }));
+// the last candle before a roll, at its close. An open position is only rolled when the player has decided so (costs:
+// fee out and in; its protective stop goes along), else it is closed. Every other order of the market, standing or
+// parked, ends with its contract. bar: { c, f }.
+export function contractEnds(state, market, bar = null, { fee = 0 } = {}) {
+  const out = [], q = state.legs[market].position.qty, open = bar && Math.abs(q) > EPS, rolled = open && !!state.rollPlan?.[market];
+  const f = bar?.f != null ? { f: bar.f } : {};
+  if (rolled) out.push({ type: 'position.roll', data: { market, qty: q, price: bar.c, ...f, fee: 2 * fee * Math.abs(q) } });
+  else if (open) out.push({ type: 'fill', data: { market, orderId: null, side: q > 0 ? 'sell' : 'buy', qty: Math.abs(q), price: bar.c, ...f, fee: fee * Math.abs(q), reason: 'Kontraktende' } });
+  return [...out, ...[...Object.values(state.orders), ...Object.values(state.stash)].filter(o => o.market === market && !(rolled && o.auto && o.parent))
+    .map(o => ({ type: 'order.autocancel', data: { id: o.id, reason: 'Kontraktende' } }))];
+}
+
+// the player's decision for an open position: roll at the contract end or not
+export async function planRoll(events, state, { market, on, now, holidays = [] }) {
+  if (isOrderLocked(state, now, { holidays })) throw new Error('Rollen gesperrt (15:30–22:30)');
+  if (!state.legs[market]?.position.qty) throw new Error(`Keine Position in ${market} zum Rollen`);
+  return append(events, { session: events[0].session, ts: now.toISOString(), type: 'roll.plan', data: { market, on: !!on } });
 }
 
 // candles an order placed after bar `day` can still see: from the next bar up to the last bar of that bar's contract

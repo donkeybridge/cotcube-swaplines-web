@@ -11,6 +11,7 @@ import { saveEvents, loadEvents, setAnchor, anchors, anchorKey } from './store.m
 import { upcast } from './migrate.mjs';
 import { processBar, afterBar, exitsWhenFlat, rollBetween, contractEnds, candlesToContractEnd } from './orders.mjs';
 
+export const ROLL_ALARM = 5; // candles before the contract end from which an open position raises the roll alarm
 export const HISTORY = 320; // bars before the start day, as in the chart's random-date window
 
 export const DEFAULT_PARAMS = {
@@ -115,9 +116,9 @@ export async function sync(events, { markets, now }) {
       if (hits.some(x => x.type === 'fill')) for (const x of exitsWhenFlat(s, l.market)) await add(ts, x.type, x.data);
       await add(ts, 'day.settle', { market: l.market, i, bar: { o: b.o, h: b.h, l: b.l, c: b.c, f: b.f } });
       for (const x of afterBar(s, l.market, i)) await add(ts, x.type, x.data);
-      // last candle of the contract: whatever still stands ends with it (orders are rolled consciously)
+      // last candle of the contract: whatever still stands ends with it (positions and orders are rolled consciously)
       const n = advanceHistoric(bars, i, 1).i;
-      if (rollBetween(bars, markets[l.market].rolls, i, n)) for (const x of contractEnds(s, l.market)) await add(ts, x.type, x.data);
+      if (rollBetween(bars, markets[l.market].rolls, i, n)) for (const x of contractEnds(s, l.market, b, { fee: s.params?.fee ?? DEFAULT_PARAMS.fee })) await add(ts, x.type, x.data);
     }
     if (pending) {
       const short = equity(s, opens) < margin(s, opens).maintenance;
@@ -174,9 +175,11 @@ export function sessionView(state, { markets, events, now }) {
   const maxDay = Math.max(...start.data.legs.map(l => state.legs[l.market].day)), dates = displayDates(null, maxDay, { now, holidays: hs });
   const legs = start.data.legs.map(l => {
     const bars = markets[l.market].bars, leg = state.legs[l.market], labels = dates.slice(maxDay - leg.day);
-    return { market: l.market, position: { ...leg.position }, pauseIn: upcomingPause(bars, leg.day),
+    const left = candlesToContractEnd(bars, markets[l.market].rolls, leg.day), hasNext = !!markets[l.market].rolls?.some(r => r[0] > bars[Math.min(leg.day + 1, bars.length - 1)].d);
+    return { market: l.market, position: { ...leg.position }, rollPlanned: !!state.rollPlan?.[l.market],
+      rollIn: hasNext && leg.position.qty && left <= ROLL_ALARM ? left : null, pauseIn: upcomingPause(bars, leg.day),
       factor: factorOn(markets[l.market].rolls, bars[leg.day].d),
-      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: candlesToContractEnd(bars, markets[l.market].rolls, leg.day),
+      ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: left,
       bars: bars.slice(0, leg.day + 1).map((b, j) => ({ d: labels[j], o: b.o, h: b.h, l: b.l, c: b.c })) };
   });
   const eq = equity(state), m = margin(state);

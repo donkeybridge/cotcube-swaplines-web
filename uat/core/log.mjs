@@ -4,7 +4,8 @@ import { canonical, sha256Hex } from './canon.mjs';
 
 export const SCHEMA = 3;
 export const TYPES = new Set(['session.start', 'order.place', 'order.modify', 'order.cancel', 'order.stash', 'order.restore',
-  'order.autocancel', 'fill', 'day.settle', 'pause.skip', 'ruleset.change', 'checkpoint', 'margin.call', 'margin.clear']);
+  'order.autocancel', 'fill', 'day.settle', 'pause.skip', 'ruleset.change', 'checkpoint', 'margin.call', 'margin.clear',
+  'roll.plan', 'position.roll']);
 
 export async function hashOf(ev) {
   const { hash, ...rest } = ev;

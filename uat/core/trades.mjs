@@ -20,7 +20,7 @@ export function trades(events) {
   const orders = {}, factor = {}, open = {}, out = [];
   let ruleset = start?.data.ruleset ?? 1; // ruleset 1 counted adjusted points (no factor), see state.mjs nominal
   const newTrade = (m, side, ts) => { const t = { market: m, side, opened: ts, closed: null, open: true, qty: 0, avg: 0,
-    entries: [], exits: [], risk: 0, riskKnown: true, pnl: 0, fees: 0, r: null, violations: [] }; out.push(t); open[m] = t; return t; };
+    entries: [], exits: [], risk: 0, riskKnown: true, pnl: 0, fees: 0, r: null, rolls: 0, violations: [] }; out.push(t); open[m] = t; return t; };
   const tradeOfOrder = o => o && open[o.market] && (o.parent || o.role === 'exit') ? open[o.market] : null;
   const protective = o => o && o.type === 'stop' && o.role === 'exit';
 
@@ -47,6 +47,13 @@ export function trades(events) {
       }
       case 'day.settle': if (d.bar?.f != null) factor[d.market] = d.bar.f; break;
       case 'ruleset.change': ruleset = d.to; break;
+      // a roll does not end the trade: result so far with the old factor, the rest counts from the last close on
+      case 'position.roll': {
+        const t = open[d.market], f = ruleset >= 2 ? d.f ?? factor[d.market] ?? 1 : 1;
+        if (!t) break;
+        t.pnl += (d.price - t.avg) / f * t.qty * (mult[d.market] ?? 1); t.avg = d.price; t.fees += d.fee; t.rolls++;
+        break;
+      }
       case 'fill': {
         const m = d.market, f = ruleset >= 2 ? d.f ?? factor[m] ?? 1 : 1, mu = mult[m] ?? 1, signed = d.side === 'buy' ? d.qty : -d.qty, o = orders[d.orderId];
         let t = open[m], rest = signed;

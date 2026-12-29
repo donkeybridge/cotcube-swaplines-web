@@ -10,7 +10,7 @@ import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, list
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
 import { nextRollover, isOrderLocked as lockedAt } from './uat/core/calendar.mjs';
-import { placeOrder, cancelOrder, modifyOrder } from './uat/core/orders.mjs';
+import { placeOrder, cancelOrder, modifyOrder, planRoll } from './uat/core/orders.mjs';
 import { riskSize, trades, stats } from './uat/core/trades.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
 import { dbStore } from './uat/core/dbstore.mjs';
@@ -367,6 +367,12 @@ async function showSession(id) {
       await persist(ev); await tick(true);
     } catch (e) { orderNote.textContent = `Nicht gelöscht: ${e.message}`; }
   }
+  async function roll(market, on) {
+    try {
+      onlyToday();
+      await persist([...events, await planRoll(events, await replay(events), { market, on, now: clock(), holidays: hs })]); await tick(true);
+    } catch (e) { orderNote.textContent = `Nicht gerollt: ${e.message}`; }
+  }
   const orderText = o => `${o.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(o.qty)} ${TYPE_TXT[o.type] ?? o.type}` +
     (o.price != null && o.type !== 'market' ? ` ${num(o.price, mks[o.market].dec ?? 2)}` : '') + (o.type === 'stopLimit' ? ` Limit ${num(o.limit, mks[o.market].dec ?? 2)}` : '') +
     (o.triggered ? ' (ausgelöst)' : '') + (o.oco ? ' · OCO' : '') + (o.parent ? ' · Schutz-Stop' : o.role === 'exit' ? ' · Ausstieg' : ' · Einstieg') +
@@ -443,7 +449,7 @@ async function showSession(id) {
         h('tbody', {}, ts.slice(-20).reverse().map(t => h('tr', {},
           h('td', {}, marketName(t.market)), h('td', {}, t.side), h('td', {}, berlinTime(new Date(t.opened))),
           h('td', { class: 'num' }, t.open ? 'offen' : usd(t.pnl - t.fees)), h('td', { class: 'num' }, t.open ? '–' : r(t.r)),
-          h('td', {}, t.violations.map(x => x.kind).join(', ')))))) : h('p', { class: 'help' }, 'Noch keine Trades.')].filter(Boolean));
+          h('td', {}, [...t.violations.map(x => x.kind), t.rolls ? `${t.rolls}× gerollt` : null, t.exits.at(-1)?.reason === 'Kontraktende' ? 'nicht gerollt' : null].filter(Boolean).join(', ')))))) : h('p', { class: 'help' }, 'Noch keine Trades.')].filter(Boolean));
   }
   // R multiples as bars per bucket: losses red, wins green
   function histogram(rs) {
@@ -474,7 +480,7 @@ async function showSession(id) {
     try {
       const from = events.length, next = await step(events, { markets: mkMap });
       await persist(next); loadHolidays();
-      dayNote.textContent = events.slice(from).filter(e => e.type === 'fill' || e.type.startsWith('margin.')).map(eventText).join(' · ');
+      dayNote.textContent = events.slice(from).filter(e => e.type === 'fill' || e.type === 'position.roll' || e.type.startsWith('margin.')).map(eventText).join(' · ');
       await tick(true);
     } catch (e) { dayNote.textContent = `Keine neue Kerze: ${e.message}`; }
     stepping = false; renderDays();
@@ -507,6 +513,13 @@ async function showSession(id) {
     for (const l of v.legs) if (l.pauseIn != null) notes.push(h('p', { class: 'uat-note gm' }, h('b', {}, `Spielleiter (${marketName(l.market)}): `),
       l.pauseIn === 1 ? 'Mit der nächsten Kerze beginnt die Feiertagspause (Weihnachten bis Neujahr).' : `In ${l.pauseIn} Handelstagen beginnt die Feiertagspause (Weihnachten bis Neujahr).`,
       ' Vorher werden die Einstiegsorders dieses Marktes gelöscht; Ausstiege und Stops bleiben stehen. Die Pause läuft ohne Zeitverlust durch.'));
+    for (const l of v.legs) if (l.rollIn != null) {
+      const when = l.rollIn === 1 ? 'mit der nächsten Kerze' : `in ${l.rollIn} Handelstagen`;
+      notes.push(h('p', { class: `uat-note gm${l.rollPlanned ? '' : ' call'}` }, h('b', {}, `Spielleiter (${marketName(l.market)}): `),
+        l.rollPlanned ? `Der Kontrakt endet ${when}. Deine Position wird dann gerollt, der Schutz-Stop geht mit. `
+          : `Der Kontrakt endet ${when}. Rollst du nicht, wird deine Position (${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}) zum letzten Schlusskurs geschlossen. `,
+        h('button', { class: 'chip', disabled: v.locked || look > 0, onclick: () => serial(() => roll(l.market, !l.rollPlanned)) }, l.rollPlanned ? 'Doch nicht rollen' : 'Rollen')));
+    }
     banner.replaceChildren(...notes);
     legChips.replaceChildren(...v.legs.map(l => h('button', { class: 'chip', 'aria-pressed': String(l.market === cur), onclick: () => select(l.market) },
       `${marketName(l.market)} (${l.market})`, l.position.qty ? h('small', {}, ` ${l.position.qty > 0 ? 'long' : 'short'} ${num(Math.abs(l.position.qty))}`) : null,
@@ -596,11 +609,13 @@ function eventText(e) {
     case 'order.autocancel': return e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : e.data.reason === 'Position geschlossen' ? `Order ${e.data.id} gelöscht: Position ist geschlossen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
     case 'margin.call': return `Margin Call: Konto ${usd(e.data.equity)} unter ${usd(e.data.maintenance)}`;
     case 'margin.clear': return `Margin Call aufgehoben (${e.data.reason})`;
-    case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : e.data.reason === 'gleiche Kerze' ? ' (Schutz-Stop schon in der Einstiegskerze erreicht)' : ''}`;
+    case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : e.data.reason === 'Kontraktende' ? ' (Kontraktende, nicht gerollt)' : e.data.reason === 'gleiche Kerze' ? ' (Schutz-Stop schon in der Einstiegskerze erreicht)' : ''}`;
     case 'order.place': return e.data.parent ? `${m}Schutz-Stop ${e.data.id} gesetzt bei ${num(e.data.price)}`
       : `${m}Order ${e.data.id}: ${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} ${e.data.type}${e.data.price != null && e.data.type !== 'market' ? ' ' + num(e.data.price) : ''}` +
         (e.data.protect != null ? `, Schutz-Stop ${num(e.data.protect)}` : '') +
         (e.data.sizing && Math.abs(e.data.sizing.suggested - e.data.qty) > 1e-9 ? ` (Vorschlag für ${e.data.sizing.pct} %: ${num(e.data.sizing.suggested)})` : '');
+    case 'roll.plan': return `${m}${e.data.on ? 'wird am Kontraktende gerollt' : 'wird doch nicht gerollt'}`;
+    case 'position.roll': return `${m}in den neuen Kontrakt gerollt zu ${num(e.data.price)} (Gebühr ${num(e.data.fee)} $)`;
     case 'order.cancel': return `Order ${e.data.id} gelöscht (${e.data.reason ?? ''})`;
     case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert${e.data.price != null ? ' auf ' + num(e.data.price) : ''}`;
     case 'checkpoint': return 'Kontrollpunkt';
