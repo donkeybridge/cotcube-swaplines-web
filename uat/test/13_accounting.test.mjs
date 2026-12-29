@@ -185,3 +185,14 @@ describe('Kennzahlen', () => {
     assert.equal(stats([{ open: false, r: 1 }]).sqn, null);
   });
 });
+
+describe('Faktor für die Größenrechnung', () => {
+  it('die Sitzungsansicht nennt je Markt den Bereinigungsfaktor des heutigen Balkens', async () => {
+    const { sessionView } = await import('../core/session.mjs');
+    const bars = Array.from({ length: 30 }, (_, k) => ({ d: `2018-01-${String(k + 1).padStart(2, '0')}`, o: 100, h: 101, l: 99, c: 100 }));
+    const markets = { GC: { bars, rolls: [['2018-01-01', null, 'GCG18', 2], ['2018-01-20', 'GCG18', 'GCJ18', 1]] } };
+    const ev = await chain([], { legs: [{ ...LEG, asOf: { i: 5, d: '2018-01-06' } }] });
+    const v = sessionView(await replay(ev), { markets, events: ev, now: new Date('2027-01-05T10:00:00Z') });
+    assert.equal(v.legs[0].factor, 2);
+  });
+});

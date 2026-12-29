@@ -3,18 +3,20 @@
 // hidden start day each), account with margin and margin call, lock window, countdown to the next candle, pause
 // notices, protocol and backup. State lives in the artifact's db (server) or, without it, in this browser.
 // Orders (phase 6): ticket for the current market, standing orders, order prices in the chart.
+// Accounting (phase 7): protective stop required for entries, size for 1 % risk, trades in R and Van Tharp statistics.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
 import { DEFAULT_PARAMS, startSession, sync, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
 import { nextRollover, isOrderLocked } from './uat/core/calendar.mjs';
-import { placeOrder, cancelOrder } from './uat/core/orders.mjs';
+import { placeOrder, cancelOrder, modifyOrder } from './uat/core/orders.mjs';
+import { riskSize, trades, stats } from './uat/core/trades.mjs';
 import { holidays as holidaysOf } from './uat/core/holidays.mjs';
 import { dbStore } from './uat/core/dbstore.mjs';
 import { localStore, saveEvents } from './uat/core/store.mjs';
 import { exportBackup, importBackup } from './uat/core/backup.mjs';
 
-const RULESET = 1, DATA = 'v3-2026-12-24';
+const RULESET = 2, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true });
@@ -249,14 +251,36 @@ async function showSession(id) {
     offset: h('input', { type: 'number', step: 1, value: 0, 'aria-label': 'Abstand zur Linie in Ticks' }),
     valid: h('select', { 'aria-label': 'Gültigkeit' }, VALID.map(([k, t]) => h('option', { value: k, selected: k === '10' }, t))),
     role: h('select', { 'aria-label': 'Rolle' }, h('option', { value: 'entry' }, 'Einstieg'), h('option', { value: 'exit' }, 'Ausstieg')),
+    protect: h('input', { type: 'number', step: 'any', 'aria-label': 'Schutz-Stop' }),
   };
+  const RISK_PCT = 1;
+  const sizeOut = h('span', {}), sizeBtn = h('button', { class: 'chip', type: 'button', onclick: () => { const r = sizing(); if (r?.qty) { f.qty.value = r.qty; updateSize(); } } }, 'übernehmen');
+  const sizeRow = h('p', { class: 'help uat-size' }, sizeOut, ' ', sizeBtn);
+  const multOf = sym => upcast(events[0]).data.legs.find(l => l.market === sym)?.multiplier ?? 1;
+  // size for RISK_PCT % of the cash (without open profits): entry = price field, for market / line orders the last close
+  const sizing = () => {
+    if (!view || f.type.value === 'oco' || f.role.value !== 'entry') return null;
+    const stop = +f.protect.value, entry = +f.price.value || view.legs.find(l => l.market === cur).bars.at(-1).c;
+    if (!(stop > 0) || !(entry > 0)) return null;
+    return riskSize({ cash: view.cash, pct: RISK_PCT, entry, stop, multiplier: multOf(cur), factor: view.legs.find(l => l.market === cur).factor ?? 1 });
+  };
+  function updateSize() {
+    const r = sizing();
+    sizeRow.hidden = f.type.value === 'oco' || f.role.value !== 'entry';
+    sizeBtn.hidden = !r?.qty;
+    sizeOut.textContent = !r ? `Schutz-Stop eintragen: das Ticket rechnet die Menge für ${RISK_PCT} % Risiko vor.`
+      : `${RISK_PCT} % von ${usd(view.cash)} = ${usd(r.budget)} · Risiko je Kontrakt ${usd(r.perContract)} → ${num(r.qty)} Kontrakte` +
+        (r.qty && Math.abs(+f.qty.value - r.qty) > 1e-9 ? ` (eingetragen ${num(+f.qty.value)}: Abweichung wird protokolliert)` : '');
+  }
   const lab = (t, el) => h('label', {}, h('span', {}, t), el);
-  const rows = { price: lab('Preis', f.price), limit: lab('Limit', f.limit), target: lab('Ziel', f.target), stop: lab('Stop', f.stop), offset: lab('Abstand (Ticks)', f.offset) };
+  const rows = { price: lab('Preis', f.price), limit: lab('Limit', f.limit), target: lab('Ziel', f.target), stop: lab('Stop', f.stop), offset: lab('Abstand (Ticks)', f.offset), protect: lab('Schutz-Stop', f.protect) };
+  const statsBody = h('div', {});
+  const statsPanel = h('section', { class: 'panel' }, h('h2', {}, 'Auswertung in R (Van Tharp)'), statsBody);
   const orderNote = h('p', { class: 'uat-note', role: 'status' }), orderList = h('div', { class: 'uat-orders' });
   const send = h('button', { class: 'chip primary', onclick: () => submit() }, 'Order aufgeben');
   const orderPanel = h('section', { class: 'panel' }, h('h2', {}, 'Orders'),
     h('div', { class: 'uat-ticket' }, lab('Seite', f.side), lab('Typ', f.type), lab('Menge', f.qty), ...Object.values(rows), lab('Gültig', f.valid), lab('Rolle', f.role), send),
-    orderNote, orderList);
+    sizeRow, orderNote, orderList);
   const showFields = () => {
     const t = f.type.value;
     rows.price.hidden = !['limit', 'stop', 'stopLimit'].includes(t);
@@ -264,8 +288,11 @@ async function showSession(id) {
     rows.target.hidden = rows.stop.hidden = t !== 'oco';
     rows.offset.hidden = t !== 'line';
     f.side.disabled = t === 'oco'; f.role.disabled = t === 'oco';
+    rows.protect.hidden = t === 'oco' || f.role.value !== 'entry';
+    updateSize();
   };
-  f.type.addEventListener('change', showFields); showFields();
+  f.type.addEventListener('change', showFields); f.role.addEventListener('change', showFields);
+  for (const k of ['price', 'protect', 'qty']) f[k].addEventListener('input', updateSize);
   const pinnedLine = () => {
     const keys = [...pins];
     if (keys.length !== 1) throw new Error('Für eine Swapline-Order genau eine Linie markieren (Knopf „Markieren“, dann Linie anklicken)');
@@ -290,6 +317,11 @@ async function showSession(id) {
                 { ...base, id: id() + 's', side, type: 'stop', price: +f.stop.value, role: 'exit', oco: g }];
       } else {
         const o = { ...base, id: id(), side: f.side.value, type: t, role: f.role.value };
+        if (o.role === 'entry') {
+          if (f.protect.value !== '') o.protect = +f.protect.value;
+          const r = sizing();
+          if (r) o.sizing = { pct: RISK_PCT, suggested: r.qty };
+        }
         if (['limit', 'stop', 'stopLimit'].includes(t)) o.price = +f.price.value;
         if (t === 'stopLimit') o.limit = +f.limit.value;
         if (t === 'line') { o.line = pinnedLine(); o.offset = +f.offset.value || 0; }
@@ -302,6 +334,13 @@ async function showSession(id) {
       await tick(true);
     } catch (e) { orderNote.textContent = `Nicht aufgegeben: ${e.message}`; }
   }
+  async function modify(oid, price) {
+    try {
+      if (!(price > 0)) throw new Error('Preis fehlt');
+      const ev = [...events, await modifyOrder(events, await replay(events), { id: oid, changes: { price }, now: new Date(), holidays: hs })];
+      events = ev; await saveSession(store, anchorStore, events); orderNote.textContent = 'Order geändert.'; await tick(true);
+    } catch (e) { orderNote.textContent = `Nicht geändert: ${e.message}`; }
+  }
   async function cancel(oid) {
     try {
       const ev = [...events, await cancelOrder(events, await replay(events), { id: oid, now: new Date(), holidays: hs })];
@@ -310,7 +349,8 @@ async function showSession(id) {
   }
   const orderText = o => `${o.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(o.qty)} ${TYPE_TXT[o.type] ?? o.type}` +
     (o.price != null && o.type !== 'market' ? ` ${num(o.price, mks[o.market].dec ?? 2)}` : '') + (o.type === 'stopLimit' ? ` Limit ${num(o.limit, mks[o.market].dec ?? 2)}` : '') +
-    (o.triggered ? ' (ausgelöst)' : '') + (o.oco ? ' · OCO' : '') + (o.role === 'exit' ? ' · Ausstieg' : ' · Einstieg') +
+    (o.triggered ? ' (ausgelöst)' : '') + (o.oco ? ' · OCO' : '') + (o.parent ? ' · Schutz-Stop' : o.role === 'exit' ? ' · Ausstieg' : ' · Einstieg') +
+    (o.protect != null ? ` · Schutz-Stop ${num(o.protect, mks[o.market].dec ?? 2)}` : '') +
     (o.expires == null ? ' · bis Kontraktende' : '');
   function renderOrders(v) {
     send.disabled = v.locked;
@@ -319,7 +359,11 @@ async function showSession(id) {
     const mine = v.orders.filter(o => o.market === cur), other = v.orders.length - mine.length;
     if (!f.price.value) { const c = view.legs.find(l => l.market === cur).bars.at(-1).c; for (const k of ['price', 'limit', 'target', 'stop']) f[k].placeholder = num(c, mks[cur].dec ?? 2); }
     orderList.replaceChildren(...[
-      mine.length ? h('ul', {}, mine.map(o => h('li', {}, orderText(o), ' ', h('button', { class: 'chip', disabled: v.locked, onclick: () => cancel(o.id) }, 'Löschen')))) : h('p', { class: 'help' }, `Keine offenen Orders in ${marketName(cur)}.`),
+      mine.length ? h('ul', {}, mine.map(o => {
+        const pin = ['limit', 'stop', 'stopLimit'].includes(o.type) ? h('input', { type: 'number', step: 'any', value: o.price, 'aria-label': 'neuer Preis', class: 'uat-px' }) : null;
+        return h('li', {}, orderText(o), ' ', pin, pin ? h('button', { class: 'chip', disabled: v.locked, onclick: () => modify(o.id, +pin.value) }, 'Preis ändern') : null, ' ',
+          h('button', { class: 'chip', disabled: v.locked, onclick: () => cancel(o.id) }, 'Löschen'));
+      })) : h('p', { class: 'help' }, `Keine offenen Orders in ${marketName(cur)}.`),
       other ? h('p', { class: 'help' }, `${other} weitere offene Order(s) in anderen Märkten.`) : null,
       v.locked ? h('p', { class: 'help' }, 'Ordereingabe gesperrt bis 22:30 (US-Sitzung).') : null].filter(Boolean));
   }
@@ -341,7 +385,7 @@ async function showSession(id) {
       h('button', { 'aria-label': 'Herauszoomen', onclick: () => zoom(1.25) }, '−'), h('button', { 'aria-label': 'Hineinzoomen', onclick: () => zoom(0.8) }, '+'))),
     h('p', { class: 'note' }, 'Mausrad oder + / − zoomt, Ziehen verschiebt waagerecht (heute bis zur Mitte, rechts davon der weitere Verlauf der Linien) und senkrecht, Doppelklick setzt zurück. Mit „Markieren“ hebt ein Klick auf eine Linie sie hervor, ein zweiter nimmt es zurück.'),
     rulesNote,
-    orderPanel,
+    orderPanel, statsPanel,
     h('section', { class: 'panel' }, h('h2', {}, 'Sicherung'),
       h('div', { class: 'chips' },
         h('button', { class: 'chip', onclick: async () => {
@@ -354,13 +398,51 @@ async function showSession(id) {
       backupNote),
     h('details', { class: 'help' }, h('summary', {}, 'Protokoll'), log));
 
-  let view = null;
+  let view = null, lastState = null;
+  function renderStats() {
+    const ts = trades(events), st = stats(ts), r = x => x == null ? '–' : `${x >= 0 ? '+' : ''}${num(x)} R`;
+    const kv = (k, val, cls) => h('div', {}, h('dt', {}, k), h('dd', { class: cls }, val));
+    const viol = ts.reduce((a, t) => a + t.violations.length, 0);
+    statsBody.replaceChildren(...[
+      h('dl', { class: 'uat-kv' },
+        kv('Trades', `${st.n} abgeschlossen` + (st.openTrades ? ` · ${st.openTrades} offen` : '') + (st.unknownR ? ` · ${st.unknownR} ohne R` : '')),
+        kv('Erwartungswert', r(st.expectancy)),
+        kv('SQN', st.sqn == null ? '–' : num(st.sqn), st.sqn != null && st.n >= 100 ? (st.sqn >= 2.5 ? 'open' : 'locked') : null),
+        kv('Trefferquote', st.winRate == null ? '–' : `${num(st.winRate * 100, 0)} %`),
+        kv('⌀ Gewinn / ⌀ Verlust', `${r(st.avgWin)} / ${r(st.avgLoss)}`),
+        kv('Summe', r(st.n ? st.sumR : null)),
+        kv('Größter Drawdown', st.n ? `${num(st.maxDD)} R` : '–'),
+        kv('Regelverstöße', String(viol), viol ? 'locked' : null)),
+      h('p', { class: 'help' }, `Ziel fürs Live-Gehen: SQN ≥ 2,5 nach 100 Trades. Stand: ${st.n} von 100 Trades. ` +
+        '1 R = Abstand Einstieg–Schutz-Stop in Dollar, fest ab dem Einstieg; Ergebnis nach Gebühren.'),
+      st.n ? histogram(st.rs) : null,
+      ts.length ? h('table', { class: 'uat-trades' }, h('thead', {}, h('tr', {}, ...['Markt', 'Seite', 'eröffnet', 'Ergebnis', 'R', 'Hinweis'].map(x => h('th', {}, x)))),
+        h('tbody', {}, ts.slice(-20).reverse().map(t => h('tr', {},
+          h('td', {}, marketName(t.market)), h('td', {}, t.side), h('td', {}, berlinTime(new Date(t.opened))),
+          h('td', { class: 'num' }, t.open ? 'offen' : usd(t.pnl - t.fees)), h('td', { class: 'num' }, t.open ? '–' : r(t.r)),
+          h('td', {}, t.violations.map(x => x.kind).join(', ')))))) : h('p', { class: 'help' }, 'Noch keine Trades.')].filter(Boolean));
+  }
+  // R multiples as bars per bucket: losses red, wins green
+  function histogram(rs) {
+    const B = [[-Infinity, -2, '< −2'], [-2, -1, '−2…−1'], [-1, 0, '−1…0'], [0, 1, '0…1'], [1, 2, '1…2'], [2, 3, '2…3'], [3, 5, '3…5'], [5, Infinity, '> 5']];
+    const cnt = B.map(([a, b]) => rs.filter(x => x > a && x <= b).length), mx = Math.max(1, ...cnt), W = 320, H = 120, bw = W / B.length;
+    const ns = 'http://www.w3.org/2000/svg', el = (t, a) => { const e = document.createElementNS(ns, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H + 18}`, class: 'uat-hist', role: 'img', 'aria-label': 'Verteilung der R-Vielfachen' });
+    B.forEach(([a, , t], k) => {
+      const hh = cnt[k] / mx * (H - 14);
+      svg.append(el('rect', { x: k * bw + 3, y: H - hh, width: bw - 6, height: hh, fill: a < 0 ? 'var(--bear)' : 'var(--bull)', opacity: 0.8 }));
+      const lab = el('text', { x: k * bw + bw / 2, y: H + 13, 'text-anchor': 'middle', 'font-size': 9, fill: 'currentColor' }); lab.textContent = t; svg.append(lab);
+      if (cnt[k]) { const c = el('text', { x: k * bw + bw / 2, y: H - hh - 3, 'text-anchor': 'middle', 'font-size': 9, fill: 'currentColor' }); c.textContent = cnt[k]; svg.append(c); }
+    });
+    return svg;
+  }
   async function tick(force = false) {
     const now = new Date();
     const next = await sync(events, { markets: mkMap, now });
     if (next.length !== events.length) { events = next; await saveSession(store, anchorStore, events); }
     else if (!force && view) { render(); return; }
-    view = sessionView(await replay(events), { markets: mkMap, events, now });
+    lastState = await replay(events);
+    view = sessionView(lastState, { markets: mkMap, events, now });
     render();
   }
   function render() {
@@ -387,6 +469,8 @@ async function showSession(id) {
     log.replaceChildren(...events.slice(-40).reverse().map(e => h('li', {}, `${berlinTime(new Date(e.ts))} · ${eventText(e)}`)));
     renderControls();
     renderOrders(v);
+    updateSize();
+    renderStats();
     canvas.classList.toggle('marking', marking);
     geo = draw(canvas, leg.bars, lines, mks[cur].bars.length, win(), vr, pins, counterGrey, v.orders.filter(o => o.market === cur), yOff);
   }
@@ -458,10 +542,13 @@ function eventText(e) {
     case 'order.autocancel': return e.data.reason === 'Kontraktende' ? `Order ${e.data.id} mit dem Kontrakt abgelaufen – im neuen Kontrakt bewusst neu setzen` : `Einstiegsorder ${e.data.id} vor der Pause gelöscht`;
     case 'margin.call': return `Margin Call: Konto ${usd(e.data.equity)} unter ${usd(e.data.maintenance)}`;
     case 'margin.clear': return `Margin Call aufgehoben (${e.data.reason})`;
-    case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : ''}`;
-    case 'order.place': return `${m}Order ${e.data.id}: ${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} ${e.data.type}${e.data.price != null && e.data.type !== 'market' ? ' ' + num(e.data.price) : ''}`;
+    case 'fill': return `${m}${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} zu ${num(e.data.price)}${e.data.reason === 'margin' ? ' (Zwangsglattstellung)' : e.data.reason === 'gleiche Kerze' ? ' (Schutz-Stop schon in der Einstiegskerze erreicht)' : ''}`;
+    case 'order.place': return e.data.parent ? `${m}Schutz-Stop ${e.data.id} gesetzt bei ${num(e.data.price)}`
+      : `${m}Order ${e.data.id}: ${e.data.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.data.qty)} ${e.data.type}${e.data.price != null && e.data.type !== 'market' ? ' ' + num(e.data.price) : ''}` +
+        (e.data.protect != null ? `, Schutz-Stop ${num(e.data.protect)}` : '') +
+        (e.data.sizing && Math.abs(e.data.sizing.suggested - e.data.qty) > 1e-9 ? ` (Vorschlag für ${e.data.sizing.pct} %: ${num(e.data.sizing.suggested)})` : '');
     case 'order.cancel': return `Order ${e.data.id} gelöscht (${e.data.reason ?? ''})`;
-    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert`;
+    case 'order.modify': return e.data.auto ? (e.data.triggered ? `Order ${e.data.id} ausgelöst, steht als Limit` : `Swapline-Order ${e.data.id} nachgezogen auf ${num(e.data.price)}`) : `Order ${e.data.id} geändert${e.data.price != null ? ' auf ' + num(e.data.price) : ''}`;
     case 'checkpoint': return 'Kontrollpunkt';
     default: return e.type;
   }

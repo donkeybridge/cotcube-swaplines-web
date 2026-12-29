@@ -156,6 +156,7 @@ export function sessionView(state, { markets, events, now }) {
   const legs = start.data.legs.map(l => {
     const bars = markets[l.market].bars, leg = state.legs[l.market], labels = displayDates(bars, leg.day, { now, holidays: hs });
     return { market: l.market, position: { ...leg.position }, pauseIn: upcomingPause(bars, leg.day),
+      factor: factorOn(markets[l.market].rolls, bars[leg.day].d),
       ended: advanceHistoric(bars, leg.day, 1).i === leg.day, contractLeft: candlesToContractEnd(bars, markets[l.market].rolls, leg.day),
       bars: bars.slice(0, leg.day + 1).map((b, j) => ({ d: labels[j], o: b.o, h: b.h, l: b.l, c: b.c })) };
   });
