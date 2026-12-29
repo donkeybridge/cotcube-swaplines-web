@@ -176,9 +176,9 @@ TABLES = [(r'U\.? ?S\.? Feed Grain and Corn Supply and Use', r'^\s*CORN\b'), (r'
           (r'U\.? ?S\.? Soybeans and Products Supply and Use', r'^\s*SOYBEAN MEAL\b'), (r'U\.? ?S\.? Cotton Supply and Use', None), (r'U\.? ?S\.? Sugar Supply and Use', None)]
 
 
-def ending(lines, title, part):
+def ending(lines, title, part, may):
     """[aktueller Wert, Wert im Vormonat] der US-Endbestände für das jüngste Erntejahr"""
-    i = next((k for k, l in enumerate(lines) if re.search(r'^\s*' + title, l, re.I)), None)
+    i = next((k for k, l in enumerate(lines) if re.search(r'^\s*' + title, l, re.I) and '....' not in l), None)  # nicht das Inhaltsverzeichnis
     if i is None:
         return None
     top = i
@@ -186,9 +186,9 @@ def ending(lines, title, part):
         i = next((k for k in range(i, min(i + 90, len(lines))) if re.search(part, lines[k], re.I)), None)
         if i is None:
             return None
-    # im Mai kommt ein neues Erntejahr dazu: dann steht in der vorletzten Spalte ein anderes Jahr, also kein Vorwert
+    # im Mai kommt ein neues Erntejahr dazu: dann gehört die vorletzte Spalte zum alten Jahr, also kein Vorwert
     years = next((y for l in lines[top:top + 8] if len(y := re.findall(r'(\d{4}/\d{2})', l)) >= 2), [])
-    same = len(years) < 4 or years[-1] == years[-2]
+    same = not may and (len(years) < 4 or years[-1] == years[-2])
     for l in lines[i:i + 60]:
         m = re.match(r'\s*(?:Total )?Ending Stocks(?:,? Total)?(.*)', l, re.I)
         if m:
@@ -200,24 +200,30 @@ def ending(lines, title, part):
     return None
 
 
-missing = []
+missing, skipped, last = [], [], None
 for day in sorted({k[:10] for k in load('usda/wasde/index.json')}):
     if day < AB:
         continue
     best = None
-    for f in sorted(glob.glob(f'{B}usda/wasde/{day}_*.txt')):
+    for f in sorted(glob.glob(f'{B}usda/wasde/{day}_*.txt') + glob.glob(f'{B}usda/wasde_pdftext/{day}_*.txt')):
         lines = open(f, encoding='latin-1').read().splitlines()
-        v = [ending(lines, *t) for t in TABLES]
+        v = [ending(lines, *t, day[5:7] == '05') for t in TABLES]
         if best is None or sum(x is not None for x in v) > sum(x is not None for x in best):
             best = v
-    if best is None or None in best:
-        missing.append((day, best and [k for k, x in enumerate(best) if x is None]))
-    add(day, 'wasde', best)
+    # im Archiv liegen auch Mitteilungen ohne Tabellen und unveränderte Neuausgaben wenige Tage später: keine Termine
+    if not best or not any(best) or (last and best == last[1] and (D(day) - D(last[0])).days < 7):
+        skipped.append(day)
+        continue
+    if None in best:
+        missing.append((day, [k for k, x in enumerate(best) if x is None]))
+    # zweiter Bericht im selben Monat = außerplanmäßige Korrektur (28.10.2008)
+    add(day, 'wasde', best, UNSCHEDULED if last and last[0][:7] == day[:7] else 0)
+    last = (day, best)
 
 events.sort(key=lambda e: (e[0], e[1]))
 json.dump({'types': TYPES, 'events': events}, open(sys.argv[1], 'w'), ensure_ascii=False, separators=(',', ':'))
 per = collections.Counter((e[1], e[0][:4]) for e in events)
 for typ in TYPES:
     print(f'{typ:8}', ' '.join(f'{per[typ, str(y)]:3}' for y in range(2000, 2027)), '| mit Wert', sum(1 for e in events if e[1] == typ and e[2]))
-print('überraschend:', [e[0] for e in events if e[3] & UNSCHEDULED], '| WASDE unvollständig:', missing[:12], len(missing))
+print('überraschend:', [e[0] for e in events if e[3] & UNSCHEDULED], '| WASDE unvollständig:', missing, '| ausgelassen:', skipped)
 print(len(events), 'Termine,', os.path.getsize(sys.argv[1]) // 1024, 'KB')
