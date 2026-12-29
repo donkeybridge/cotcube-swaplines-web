@@ -53,6 +53,20 @@ Quellen prüfen: ALFRED (FRED mit Datenständen zum Veröffentlichungstag), USDA
 Entschieden (2026-12-27): Für das UAT werden die Marktdaten für alle Märkte einmal gezogen und mit Datum
 vorgehalten (Termine und Werte). Für den Live-Betrieb wird das anders gebaut.
 Gehört zum Berater (Phase 8); die Ankündigung im Spielleiter-Banner kann früher kommen.
+Stand 2026-12-29: geholt sind Hurrikane (NHC, pipeline/fetch_nhc.sh) und 13 US-Konjunkturreihen mit Terminen und
+Erstwerten (ALFRED, pipeline/fetch_alfred.py; Erstwerte erst ab vintage_start echt). Gesperrt (403, vermutlich nur
+aus den USA erreichbar, auch im Browser des Users): EIA (Seite und API), NASS, ESMIS/WASDE. FRED führt die
+EIA-Wochenbestände nicht. Offen: FOMC-Termine aus dem Fed-Kalender; Termine von EIA/USDA aus Jahreskalendern
+rekonstruieren; Werte von EIA/USDA brauchen einen anderen Weg.
+Nachtrag (2026-12-29): Die EIA-API ist von hier erreichbar, der frühere 403 kam von unkodierten eckigen Klammern in der
+Abfrage. NASS und ESMIS/WASDE gehen nur aus den USA, dafür steht ein Rechner in New Jersey (`~/.config/cotcube/usda_via`).
+Geladen wird mit `pipeline/fetch_usda.py` **ab 2000**, passend zu den Kursen.
+
+### USDA-Daten vor 2000 (2026-12-29)
+
+NASS reicht je nach Ware bis in die 1860er zurück, das WASDE-Archiv bis September 1973 (alte Berichte nur als PDF).
+Zurückgestellt vom User: für Chart und UAT genügt der Zeitraum ab 2000. Nachholen mit `fetch_usda.py … --ab 1860`
+bzw. `--ab 1973`; Mais und Sojabohnen sind schon vollständig geladen.
 
 ### Unvorhergesehene Ereignisse: Hurrikane und Co. (2026-12-29)
 Neben den Terminen auch ungeplante Ereignisse als Handelsereignisse vorhalten (Datum, wie damals bekannt), im Spiel
