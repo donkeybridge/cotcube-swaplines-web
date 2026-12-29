@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""USDA-Daten vorsichtig und rückwärts holen: WASDE-Archiv und NASS Quick Stats.
+
+  fetch_usda.py wasde ZIEL [--seiten N]   Bericht für Bericht, neuester zuerst
+  fetch_usda.py nass  ZIEL [--waren CORN,WHEAT] [--dekaden N]
+
+Beide Seiten sperren Adressen ausserhalb der USA. Abgerufen wird deshalb per ssh mit curl
+auf dem Rechner, der in ~/.config/cotcube/usda_via steht (benutzer@host). Der NASS-Schlüssel
+(~/.config/cotcube/keys, Zeile NASS=) geht über die Standardeingabe, nie in eine Befehlszeile.
+
+Vorhandene Dateien werden übersprungen: nach einem Abbruch einfach neu starten.
+Bei 401, 403 oder 429 hört das Skript sofort auf, statt weiter anzuklopfen.
+"""
+import argparse, gzip, json, os, re, subprocess, sys, time
+from urllib.parse import urlencode
+
+CONF = os.path.expanduser('~/.config/cotcube/')
+ESMIS = 'https://esmis.nal.usda.gov'
+WASDE = ESMIS + '/publication/world-agricultural-supply-and-demand-estimates'
+NASS = 'https://quickstats.nass.usda.gov/api/'
+WAREN = 'CORN,SOYBEANS,WHEAT,OATS,RICE,COTTON,CATTLE,HOGS,MILK'
+PAUSE = {'wasde': 10, 'nass': 3}      # wasde: Crawl-delay aus robots.txt
+last = 0.0
+
+
+def say(*a):
+    print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+
+def get(url, pause):
+    """Ein Abruf über den US-Rechner; gibt die Bytes zurück."""
+    global last
+    via = open(CONF + 'usda_via').read().strip()
+    cmd = ['ssh', '-p', '55022', '-i', os.path.expanduser('~/.ssh/o0_claude'), '-o', 'BatchMode=yes',
+           '-o', 'VisualHostKey=no', '-o', 'ConnectTimeout=20', via,
+           "curl -sS -m 240 --compressed -K - -w '%{stderr}HTTP=%{http_code}'"]
+    for versuch in range(4):
+        time.sleep(max(0, last + pause - time.time()))
+        try:
+            r = subprocess.run(cmd, input=f'url = "{url}"\n'.encode(), capture_output=True, timeout=300)
+            m = re.search(rb'HTTP=(\d+)', r.stderr)
+            code = int(m.group(1)) if m else 0
+        except subprocess.TimeoutExpired:
+            r, code = None, 0
+        last = time.time()
+        if code == 200 and r.returncode == 0:
+            return r.stdout
+        if code in (401, 403, 429):
+            sys.exit(f'abgewiesen (HTTP {code}), höre auf')
+        say(f'Fehler HTTP {code}, Versuch {versuch + 1}')
+        if versuch < 3:
+            time.sleep(30 * (versuch + 1))
+    sys.exit('viermal kein Erfolg, höre auf')
+
+
+def save(path, data):
+    tmp = path + '.teil'
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def releases(html):
+    """[(Zeitpunkt, [Pfade])] aus einer Seite der Archivliste, nur die Tabelle."""
+    out = []
+    for row in re.findall(r'<tr>(.*?)</tr>', html, re.S):
+        t = re.search(r'views-field-release-date"><time datetime="([^"]+)"', row)
+        files = re.findall(r'href="(/sites/default/release-files/[\w./-]+)"', row)
+        if t and files:
+            out.append((t.group(1), list(dict.fromkeys(files))))
+    return out
+
+
+def pick(files):
+    """Text und XML; gibt es beides nicht, das PDF."""
+    best = [f for f in files if f.lower().endswith(('.txt', '.xml'))]
+    return best or [f for f in files if f.lower().endswith('.pdf')]
+
+
+def wasde(ziel, seiten):
+    os.makedirs(ziel, exist_ok=True)
+    idx = os.path.join(ziel, 'index.json')
+    index = json.load(open(idx)) if os.path.exists(idx) else {}
+    seite = 0
+    while seiten is None or seite < seiten:
+        rel = releases(get(f'{WASDE}?page={seite}', PAUSE['wasde']).decode('utf8', 'replace'))
+        if not rel:
+            break
+        neu = 0
+        for zeit, files in rel:
+            index[zeit] = files
+            for f in pick(files):
+                p = os.path.join(ziel, zeit[:10] + '_' + os.path.basename(f))
+                if not os.path.exists(p):
+                    save(p, get(ESMIS + f, PAUSE['wasde']))
+                    neu += 1
+        save(idx, json.dumps(dict(sorted(index.items())), indent=1).encode())
+        say(f'Seite {seite}: {rel[-1][0][:10]} bis {rel[0][0][:10]}, {neu} neue Dateien, {len(index)} Berichte')
+        seite += 1
+    say('WASDE fertig,', len(index), 'Berichte')
+
+
+def nass(ziel, waren, dekaden):
+    os.makedirs(ziel, exist_ok=True)
+    key = next(z.split('=', 1)[1].strip() for z in open(CONF + 'keys') if z.startswith('NASS='))
+    heute = time.gmtime().tm_year
+
+    def ask(was, **q):
+        q = {'key': key, 'source_desc': 'SURVEY', 'agg_level_desc': 'NATIONAL', **q}
+        return json.loads(get(NASS + was + '/?' + urlencode(q), PAUSE['nass']))
+
+    def hole(ware, von, bis):
+        n = int(ask('get_counts', commodity_desc=ware, year__GE=von, year__LE=bis)['count'])
+        if n > 45000 and bis > von:               # Grenze der Schnittstelle: 50.000 Zeilen
+            mitte = (von + bis) // 2
+            return hole(ware, mitte + 1, bis) + hole(ware, von, mitte)
+        if not n:
+            return 0
+        rows = ask('api_GET', commodity_desc=ware, year__GE=von, year__LE=bis, format='JSON')['data']
+        if len(rows) != n:
+            sys.exit(f'{ware} {von}-{bis}: {len(rows)} Zeilen statt {n}')
+        save(os.path.join(ziel, f'{ware}_{von}-{bis}.json.gz'), gzip.compress(json.dumps(rows).encode()))
+        say(f'{ware} {von}-{bis}: {n} Zeilen')
+        return n
+
+    for ware in waren.split(','):
+        von, runde, summe = heute // 10 * 10, 0, 0
+        while dekaden is None or runde < dekaden:
+            bis = min(von + 9, heute)
+            fertig = os.path.join(ziel, f'{ware}_{von}-{bis}.fertig')
+            if bis == heute or not os.path.exists(fertig):
+                summe += hole(ware, von, bis)
+                if bis < heute:
+                    save(fertig, b'')
+            if not int(ask('get_counts', commodity_desc=ware, year__LE=von - 1)['count']):
+                break
+            von, runde = von - 10, runde + 1
+        say(f'{ware} fertig, {summe} Zeilen geholt')
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    p.add_argument('was', choices=['wasde', 'nass'])
+    p.add_argument('ziel')
+    p.add_argument('--seiten', type=int)
+    p.add_argument('--waren', default=WAREN)
+    p.add_argument('--dekaden', type=int)
+    a = p.parse_args()
+    wasde(a.ziel, a.seiten) if a.was == 'wasde' else nass(a.ziel, a.waren, a.dekaden)
