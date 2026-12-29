@@ -102,6 +102,11 @@ Swapline unter bzw. über der Figur (höchstens ½ Tagesspanne hinter dem Auslö
 ohne Linie −0,03 (±0,06, n 4.068); nur SKS +0,14 (±0,17, n 301). Warten auf den Bruch der Linie bringt nichts (−0,03).
 Zufallsdaten: „mit vielen Signalen“ (mindestens 4 von 6 Arten in 5 Kerzen) und „Figur mit Linie“. Viele Signale zugleich
 sind nicht besser als wenige (4 Arten +0,03 ±0,06, 5 Arten −0,05 ±0,19).
+Linien mit Figur (User 2026-12-29: „die SKS wertet die Swapline auf, der Einstieg ist über die Swapline“): Swaplines unter
+(short) bzw. über (long) einer Figur der letzten 20 Tage werden hervorgehoben, mit Figur und Linienpreis für morgen; der
+Stop der Figur spielt dafür keine Rolle (chart/figures.mjs `upgradedLines`). „Figur mit Linie“ springt auf den Abend vor
+dem ersten Schluss jenseits. Messung, Order an der Linie gegen Zufall: mit Figur +0,04 (±0,06, n 10.006), ohne +0,01
+(±0,05, n 11.445); Linie über 3 Monate mit Figur +0,08 (±0,06, n 5.008). Vorteil also nicht gesichert.
 Offen: Figur ins Ticket übernehmen; Grund des Trades im Protokoll festhalten.
 
 ### Trades halten und abstoßen (Auswertung 2026-12-29)

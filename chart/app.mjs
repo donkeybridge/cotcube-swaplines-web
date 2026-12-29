@@ -4,7 +4,7 @@ import {
   decodeTolerance, decodeRows, linesInView, signalDays, pickSignal, denseDays, createCache, loadSettings, saveSettings,
   aggregateBars, detailLevel, scissorDays, snapshot, effectiveLengths, groupMarkets, toggleFavorite, priceAt, stepAsOf as stepTarget, changedLines,
 } from './core.mjs';
-import { figureLayer, drawFigures, figText, figChips, cleanFigs, FIG_DEFAULT } from './figures.mjs';
+import { figureLayer, drawFigures, figText, figChips, drawUpgraded, upText, beforeBreaks, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { applyBreaks, rulesFor, ruleSpec, ruleText, BREAK_DEFAULT } from './uat/core/rules.mjs';
 
 const DEFAULTS = {
@@ -295,6 +295,10 @@ function draw() {
     drawFigures(ctx, figures, bars, { a: Math.ceil(view.a), b: Math.min(lb, Math.floor(view.b)), X: S.x, Y: S.y, xw: pxPerBar, f: level.unit === 'day' ? settings.figs : { ...settings.figs, groups: settings.figs.groups.filter(g => g === '123' || g === 'figuren') }, opt: figOpt(), col: css, font: css('--mono'),
       focus: mouse?.i ?? null, skip: (i, dir) => taken.has(`${i}${dir}`) ? 2 * sz + 2 : 0 });
   }
+  if (figures && settings.figs.up) { // at any zoom
+    figures.setLines(curRaw, figOpt());
+    drawUpgraded(ctx, figures.upgraded(lb, figOpt()), { a: view.a, b: view.b, i: lb, X: S.x, Y: S.y, col: css, font: css('--mono'), num });
+  }
   if (mouse) {
     ctx.strokeStyle = cInk3; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
     const x = Math.round(S.x(mouse.i)) + 0.5;
@@ -418,6 +422,7 @@ cv.addEventListener('pointermove', ev => {
     html += `<br>—<br><b>COT netto ${cotLb} W: ${c.n > 0 ? '+' : ''}${c.n} ${c.n > 0 ? '▲ bullish' : '▼ bearish'}</b><br>Stand Di ${fmt(c.rd)}, bekannt ab ${fmt(bars[c.pub].d)}`;
   });
   if (figures && i <= lastBar()) figures.day(i, settings.figs, figOpt()).forEach(x => { html += `<br>—<br><b>${figText(x, num).replace(':', '</b><br>')}`; });
+  if (figures && settings.figs.up && i === lastBar()) figures.upgraded(i, figOpt()).forEach(u => { html += `<br>—<br><b>${upText(u, num, d => fmt(bars[d].d)).replace(':', '</b><br>')}`; });
   const l = hover !== null && byKey.get(hover);
   if (l) html += `<br>—<br><b>${sideName(l.side)}, ${dirName(l.dir)}</b><br>${fmt(bars[l.start].d)} – ${fmt(bars[l.det].d)}<br>` +
     `${l.len.toLocaleString('de-DE')} Tage, ${l.pts} Punkte<br>min_ratio ${l.ratio.toFixed(2).replace('.', ',')}<br>${l.m > 0 ? '+' : ''}${num(l.m, DEC + 1)} pro Tag (${(l.m / TICK).toFixed(1).replace('.', ',')} Ticks)<br>Bruch: ${l.brk != null && l.brk <= lastBar() ? fmt(bars[l.brk].d) : l.brk != null ? 'ausgeblendet' : 'keiner'}`;
@@ -547,7 +552,7 @@ async function randomScissor() {
 }
 $('asof-scissor').addEventListener('click', randomScissor);
 // show all kinds of figures a found day consists of, in every size
-function showFigs(groups) { settings.figs = { groups: [...new Set([...settings.figs.groups, ...groups])], levels: [0, 1, 2], line: false }; persist(); figButtons(); }
+function showFigs(groups) { settings.figs = { groups: [...new Set([...settings.figs.groups, ...groups])], levels: [0, 1, 2], line: false, up: true }; persist(); figButtons(); }
 const rangeDays = () => { let a = bars.findIndex(b => b.d >= RANGE.from), z = bars.findLastIndex(b => b.d <= RANGE.to); if (a < 0 || z < a) { a = 0; z = N - 1; } return [Math.max(a, 30), z]; };
 const searching = async text => { asofOut.textContent = text; await new Promise(r => setTimeout(r, 0)); };
 function pinOnly(keys) {
@@ -588,7 +593,7 @@ async function randomDense() {
   setAsOf(day, settings.signalView);
 }
 $('asof-dense').addEventListener('click', randomDense);
-// a chart figure of any size with a swapline beyond its trigger
+// the evening before the break of a swapline that a chart figure of any size has upgraded
 let figMemo = { raw: null };
 async function randomFigLine() {
   if (!curSet) await loadLines();
@@ -596,16 +601,15 @@ async function randomFigLine() {
   const raw = curRaw;
   if (figMemo.raw !== raw || figMemo.ratio !== sel.ratio) {
     await searching('Figuren mit Linie werden gesucht …');
-    const [from, to] = rangeDays(), days = new Map(), signalLines = raw.filter(l => l.s + l.d === 'uf' || l.s + l.d === 'lr');
-    for (let d = from; d <= to; d++) for (const x of figures.all(d)) if (x.group === 'figuren' && !days.has(d)) { const b = figures.baseLine(signalLines, x, sel.ratio); if (b) days.set(d, { x, b }); }
+    const [from, to] = rangeDays(), days = beforeBreaks(raw, figures.all, from, to, { bars, range: figures.range, ratio: sel.ratio });
     figMemo = { raw, ratio: sel.ratio, days };
   }
   const day = pickSignal(figMemo.days, Math.random);
   if (day === null) { asofOut.textContent = 'Keine Figur mit Linie 2015–2025 bei dieser Einstellung.'; return; }
-  const { x, b } = figMemo.days.get(day), size = x.from < day ? day - x.from : 0;
-  pinOnly([lineKeyOf(b.line)]);
+  const u = figMemo.days.get(day), size = day - Math.min(...u.figs.map(x => x.from));
+  pinOnly([lineKeyOf(u.line)]);
   showFigs(['figuren']);
-  signalInfo = { day, text: `${x.dir === 'long' ? '▲' : '▼'} ${x.name}, Linie ${x.dir === 'long' ? 'darüber' : 'darunter'} bei ${num(priceAt(b.line, day))}` };
+  signalInfo = { day, text: `${u.dir === 'long' ? '▲' : '▼'} ${upText(u, num, d => fmt(bars[d].d))}` };
   hideFuture();
   setAsOf(day, [Math.max(settings.signalView[0], Math.round(size * 1.5)), settings.signalView[1]]);
 }

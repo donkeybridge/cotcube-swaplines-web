@@ -6,7 +6,7 @@
 // Practice accounts: the next candle on a button press instead of real time; both kinds can look back candle by candle.
 // Accounting (phase 7): protective stop required for entries, size for 1 % risk, trades in R and Van Tharp statistics.
 import { decodeTolerance, decodeRows, linesInView, signalDays, loadSettings, priceAt } from './core.mjs';
-import { figureLayer, drawFigures, figText, figChips, cleanFigs, FIG_DEFAULT } from './figures.mjs';
+import { figureLayer, drawFigures, figText, figChips, drawUpgraded, upText, cleanFigs, FIG_DEFAULT } from './figures.mjs';
 import { DEFAULT_PARAMS, startSession, sync, step, sessionNow, sessionView, listSessions, saveSession, openSession, deleteSession } from './uat/core/session.mjs';
 import { replay } from './uat/core/state.mjs';
 import { upcast } from './uat/core/migrate.mjs';
@@ -564,7 +564,8 @@ async function showSession(id) {
     drawChart(v);
     const day = bars().length - 1, dec = mks[cur].dec ?? 2, now5 = [];
     for (let i = day; i > day - 5; i--) for (const x of figsOf(i)) now5.push(`${dmy(bars()[i].d)} ${figText(x, p => num(p, dec))}`);
-    figNote.textContent = figs.groups.length ? `Chartfiguren der letzten 5 Kerzen: ${now5.join(' · ') || 'keine'}` : '';
+    const upg = figs.up ? layers[cur].upgraded(day, figOpt()).map(u => upText(u, p => num(p, dec), d => dmy(bars()[d].d))) : [];
+    figNote.textContent = (upg.length ? `${upg.join(' · ')}. ` : '') + (figs.groups.length ? `Chartfiguren der letzten 5 Kerzen: ${now5.join(' · ') || 'keine'}` : '');
   }
   function drawChart(v = view) {
     layers[cur].setLines(lines, figOpt());
@@ -737,6 +738,7 @@ for (const o of orders) for (const [px, tag] of [[o.price, o.type === 'limit' ? 
     const bw = Math.max(1, xw * 0.6), y0 = Y(Math.max(b.o, b.c)), y1 = Y(Math.min(b.o, b.c));
     g.fillRect(x - bw / 2, y0, bw, Math.max(1, y1 - y0));
   }
+  if (figs?.f.up) drawUpgraded(g, figs.layer.upgraded(day, figs.opt), { a, b: last, i: day, X, Y, col, font: '"IBM Plex Mono", monospace', num: p => num(p, p < 10 ? 4 : 2) });
   if (figs) drawFigures(g, figs.layer, vb, { ...figs, a, b: end, X, Y, xw, col, font: '"IBM Plex Mono", monospace' });
   g.restore();
   const dec = Math.max(0, Math.min(6, Math.ceil(-Math.log10((hi - lo) / 400))));
