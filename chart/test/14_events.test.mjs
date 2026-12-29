@@ -39,4 +39,9 @@ describe('Termine', () => {
     assert.deepEqual(eventLayer(null, 'GC', bars).day(3, 1), []); assert.equal(cleanLevel('x'), 3); assert.equal(cleanLevel(0), 0);
     assert.equal(eventHtml({ name: 'a<b', values: [] }), '<b>a&lt;b</b>');
   });
+  it('Hurrikan-Prognosen: nie angekündigt, ohne „überraschend“, eigener Vergleichswert', () => {
+    const d = { types: { h: { name: 'Hurrikan', short: 'H', levels: { GC: 3 }, fields: [{ l: 'Wind', u: 'km/h' }, { l: 'Bestand', p: 'Vorjahr' }] } }, events: [['2020-04-08', 'h', [[185, 150], [3, 2]], 4]] };
+    const l = eventLayer(d, 'GC', bars);
+    assert.equal(l.ahead(1, 1).length, 0); assert.deepEqual(eventLines(l.day(2, 3)[0]), ['Hurrikan', 'Wind 185 km/h, zuvor 150 km/h', 'Bestand 3, Vorjahr 2']);
+  });
 });

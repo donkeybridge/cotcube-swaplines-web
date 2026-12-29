@@ -67,8 +67,12 @@ und `pipeline/build_events.py`. Drin: Arbeitsmarkt, CPI, Fed, BIP, PPI, Einzelha
 Michigan, Baubeginne, langlebige Güter, WASDE (US-Endbestände), EIA Öl und Gas. Chart: Marken an der Zeitachse, Werte im
 Infokasten. UAT: Banner „morgen / in N Handelstagen“, Ergebnis mit der Kerze, Hinweis im Ticket bei Stufe 3 (sperrt nicht).
 Überraschende Zinsschritte (7 seit 2000) werden nicht angekündigt. Bewusst ohne Farbe: Erwartungen der Analysten fehlen.
-Offen: übrige USDA-Berichte (Bestände, Aussaat, Hogs & Pigs, Cattle on Feed, Crop Progress; Termine aus dem ESMIS-Archiv),
-Hurrikane, Erstanträge vor 2009, Gasspeicher vor 2010, Termine nach dem letzten Kurs (für live), andere Notenbanken.
+**Zweiter Teil (2026-12-29):** WASDE ab 2000; Getreidebestände, Anbaupläne, Anbauflächen, Ernteschätzung (Stufe 3), Crop
+Progress (Stufe 2), Hogs & Pigs, Cattle on Feed (Stufe 3 für HE bzw. LE/GF). Tage aus dem ESMIS-Archiv. Wie damals
+veröffentlicht: WASDE, Pläne, Flächen, Ernteschätzung; heutiger Stand (NASS): Bestände, Hogs, Cattle (Abweichung Hogs seit 2018
+höchstens gut 3 %). Hurrikane: amtliche NHC-Prognosen bis 72 Stunden für Golf (CL HO RB NG) und Florida (OJ), Meldung bei
+erstmals erwarteter Hurrikanstärke und bei Wechsel der Stufe, nie angekündigt, ohne Namen (verrieten das Jahr).
+Offen: Berichtstexte für Bestände, Hogs und Cattle als damalige Werte (braucht den US-Rechner), Erstanträge vor 2009, Gasspeicher vor 2010, Termine nach dem letzten Kurs (für live), andere Notenbanken.
 
 ### USDA-Daten vor 2000 (2026-12-29)
 

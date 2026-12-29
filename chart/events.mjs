@@ -1,8 +1,10 @@
 // Scheduled releases (jobs, CPI, Fed, WASDE, EIA …) on a price chart, shared by the chart page and the UAT page.
 // events.json (pipeline/build_events.py): { types: { id: { name, short, levels: { market: 1..3 }, fields: [{ l, u, d, s, m }], note } },
 // events: [[date, type, [[value, before] | null, …], flags]] }, sorted by date. Values are those published on that day.
-// flags: 1 = came without announcement (never shown ahead), 2 = day estimated from the usual weekday and US holidays.
-export const UNSCHEDULED = 1, ESTIMATED = 2;
+// flags: 1 = came without announcement (never shown ahead), 2 = day estimated from the usual weekday and US holidays,
+// 4 = never shown ahead either, but by nature (hurricane forecasts), so without the word "überraschend".
+// field p: what the second value is ("Vorjahr", "geplant"), default "zuvor".
+export const UNSCHEDULED = 1, ESTIMATED = 2, QUIET = 4;
 export const EV_LEVELS = [[0, 'aus'], [3, 'wichtig'], [2, '+ mittel'], [1, 'alle']];
 export const EV_AHEAD = 5; // trading days a release is announced ahead
 export const cleanLevel = x => [0, 1, 2, 3].includes(x) ? x : 3;
@@ -22,7 +24,7 @@ export function eventLayer(data, sym, bars) {
     if (!level || date < bars[0].d) continue;
     while (i < bars.length && bars[i].d < date) i++;
     if (i === bars.length) break;
-    const e = { date, type, name: t.name, short: t.short, level, note: t.note ?? null, unscheduled: !!(flags & UNSCHEDULED), estimated: !!(flags & ESTIMATED),
+    const e = { date, type, name: t.name, short: t.short, level, note: t.note ?? null, unscheduled: !!(flags & UNSCHEDULED), quiet: !!(flags & QUIET), estimated: !!(flags & ESTIMATED),
       values: t.fields.map((f, k) => ({ ...f, v: values?.[k] ?? null })).filter(f => f.v && (!f.m || f.m.includes(sym))) };
     if (!days.has(i)) days.set(i, []);
     days.get(i).push(e);
@@ -35,7 +37,7 @@ export function eventLayer(data, sym, bars) {
     // announced releases after candle i: [{ in, name, … }] without values
     ahead(i, min, n = EV_AHEAD) {
       const out = [];
-      for (let k = 1; k <= n; k++) for (const e of from(days.get(i + k), min)) if (!e.unscheduled) out.push({ in: k, type: e.type, name: e.name, short: e.short, level: e.level });
+      for (let k = 1; k <= n; k++) for (const e of from(days.get(i + k), min)) if (!e.unscheduled && !e.quiet) out.push({ in: k, type: e.type, name: e.name, short: e.short, level: e.level });
       return out;
     },
   };
@@ -45,11 +47,11 @@ export function eventLayer(data, sym, bars) {
 export const evChips = min => EV_LEVELS.map(([n, t]) => [n, t, n === min]);
 export const whenText = n => n === 1 ? 'morgen' : `in ${n} Handelstagen`;
 export const eventTitle = e => e.name + (e.unscheduled ? ' (überraschend)' : '');
-export const eventValues = e => e.values.map(f => `${f.l} ${one(f, f.v[0])}${f.v[1] == null ? '' : `, zuvor ${one(f, f.v[1])}`}`);
+export const eventValues = e => e.values.map(f => `${f.l} ${one(f, f.v[0])}${f.v[1] == null ? '' : `, ${f.p ?? 'zuvor'} ${one(f, f.v[1])}`}`);
 // lines for the tooltip: [title, one line per value …]
 export function eventLines(e) {
   return [eventTitle(e), ...eventValues(e),
-    ...(e.values.length && e.note ? [e.note] : []), ...(e.estimated ? ['Tag geschätzt (Feiertagswoche)'] : [])];
+    ...(e.values.length && e.note ? [e.note] : []), ...(e.estimated ? ['Tag geschätzt'] : [])];
 }
 export const eventHtml = e => { const [t, ...rest] = eventLines(e); return [`<b>${esc(t)}</b>`, ...rest.map(esc)].join('<br>'); };
 
