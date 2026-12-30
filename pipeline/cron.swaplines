@@ -1,0 +1,5 @@
+# Swaplines: Tagesabschluss (siehe pipeline/barchart_daily.sh). Liegt als /etc/cron.d/swaplines_barchart, Eigentümer root.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+45 20 * * 1-5 claude /home/claude/cotcube/cotcube-swaplines-web/pipeline/barchart_daily.sh early
+5   0 * * 2-6 claude /home/claude/cotcube/cotcube-swaplines-web/pipeline/barchart_daily.sh eod
+15  6 * * 2-6 claude /home/claude/cotcube/cotcube-swaplines-web/pipeline/barchart_daily.sh nachlauf

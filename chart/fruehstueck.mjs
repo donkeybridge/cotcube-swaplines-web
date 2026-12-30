@@ -12,6 +12,7 @@ const GROUPS = [
   ['An der Linie', 'Höchstens eine Tagesspanne bis zur Linie: Der Bruch kann mit der nächsten Kerze kommen.'],
   ['In Reichweite', 'Ein bis zwei Tagesspannen entfernt.'],
 ];
+let newest = '';
 const state = { dir: 'all', fav: false };
 const word = d => d === 'long' ? '<b class="bull">▲ long</b>' : '<b class="bear">▼ short</b>';
 const months = n => n > 375 ? `${num(n / 250, 1)} Jahre` : n > 41 ? `${Math.round(n / 21)} Monate` : `${n} Handelstage`;
@@ -40,22 +41,25 @@ function card(m, g) {
   const near = [m.long, m.short].filter(l => l && l.dist <= (g === 1 ? 1 : 2) && (state.dir === 'all' || l.dir === state.dir)).sort((a, b) => a.dist - b.dist);
   const broken = m.broken.filter(l => state.dir === 'all' || l.dir === state.dir), list = g ? near : broken, more = g ? [] : near.filter(l => l.dist <= 1);
   const dir = list[0].dir, small = m.small ? `, ${esc(m.small[0])} ${num(m.risk * m.small[1], 0)} $` : '';
-  return `<button class="bf-card" data-sym="${m.sym}"><span class="bf-head"><b>${favs.has(m.sym) ? '★ ' : ''}${m.sym}</b> <span>${esc(m.name)}</span><span class="bf-px">${num(m.close, m.dec)}</span></span>
+  return `<button class="bf-card" data-sym="${m.sym}"><span class="bf-head"><b>${favs.has(m.sym) ? '★ ' : ''}${m.sym}</b> <span>${esc(m.name)}</span><span class="bf-px">${num(m.close, m.dec)}${m.day < newest ? ` <small>${dmy(m.day).slice(0, 6)}</small>` : ''}</span></span>
     ${picture(m, [...list, ...more])}
     ${list.map(l => `<span class="bf-line">${lineText(m, l, !g)}</span>`).join('')}${more.map(l => `<span class="bf-line">${lineText(m, l, false)}</span>`).join('')}
     <span class="bf-hints">${list.some(l => l.dir !== dir) ? `<span>für ${dir}:</span>` : ''}${hints(m, dir).map(h => `<span>${h}</span>`).join('')}<span>1 R bei Stop 2 ATR: ${num(m.risk, 0)} $${small}</span>${m.released.length ? `<span>Zahlen am ${dmy(m.day)}: ${esc(m.released.join(', '))}</span>` : ''}</span></button>`;
 }
 function render(d) {
+  newest = d.day;
   const today = new Date().toLocaleDateString('sv-SE'), late = daysBehind(d.day, today), cotOld = daysBehind(d.cotTo, d.day);
   const chip = (key, val, text) => `<button class="chip" data-k="${key}" data-v="${val}" aria-pressed="${state[key] === val}">${text}</button>`;
   const shown = d.markets.filter(m => !state.fav || favs.has(m.sym)), fits = l => state.dir === 'all' || l.dir === state.dir;
   const view = shown.map(m => ({ ...m, broken: m.broken.filter(fits), long: m.long && fits(m.long) ? m.long : null, short: m.short && fits(m.short) ? m.short : null }));
   const parts = [[], [], [], []]; view.forEach(m => parts[groupOf(m)].push(m));
   parts.forEach(p => p.sort((a, b) => closest(a) - closest(b)));
+  const older = d.markets.map(m => m.day).filter(x => x < d.day).sort()[0], nNew = d.markets.filter(m => m.day === d.day).length;
   const cell = (m, l) => l ? `${num(l.next, m.dec)} <small>${num(l.dist, 1)}</small>` : '–';
   root.innerHTML = `<div class="wrap"><header><span class="eyebrow">Frühstück</span><h1>Schlusskurse vom ${dmy(d.day)}</h1>
     <p class="lede">${parts[0].length} gebrochen, ${parts[1].length} an der Linie, ${parts[2].length} in Reichweite, ${parts[3].length} ohne Anlass. Klick öffnet den Chart.</p>
-    ${late > 0 ? `<p class="bf-warn">Kurse ${late === 1 ? 'einen Handelstag' : `${late} Handelstage`} alt.</p>` : ''}</header>
+    ${late > 0 ? `<p class="bf-warn">Kurse ${late === 1 ? 'einen Handelstag' : `${late} Handelstage`} alt.</p>` : ''}
+    ${older ? `<p class="note">${nNew} Märkte stehen schon auf dem ${dmy(d.day)}, die übrigen noch auf einem früheren Schlusskurs (ab ${dmy(older)}, steht dabei).</p>` : ''}</header>
     <div class="controls"><span class="group">${chip('dir', 'all', 'beide')}${chip('dir', 'long', '▲ long')}${chip('dir', 'short', '▼ short')}</span>
       <span class="group">${chip('fav', true, '★ nur Favoriten')}</span><span class="group"><button class="chip" data-go="chart">Zum Chart</button><button class="chip" data-go="uat">Zum UAT</button></span></div>
     ${GROUPS.map(([t, s], g) => `<section><h2>${t} <small>${parts[g].length}</small></h2><p class="note">${s}</p>${parts[g].length ? `<div class="bf-grid">${parts[g].map(m => card(m, g)).join('')}</div>` : '<p class="note">Keiner.</p>'}</section>`).join('')}

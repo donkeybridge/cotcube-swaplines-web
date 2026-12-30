@@ -271,7 +271,7 @@ def release(days, ref, lo, hi, pick=0):
 
 
 gaps = []
-for y in range(1999, 2027):
+for y in range(1999, dt.date.today().year + 1):
     for mo in (3, 6, 9, 12):
         ref, first = f'{y}-{mo:02}-01', 'FIRST OF ' + MON[mo - 1]
         # Bestände: Dezember erscheint im Januar (2019 nach dem Shutdown erst am 8. Februar)
@@ -406,7 +406,7 @@ events.sort(key=lambda e: (e[0], e[1]))
 json.dump({'types': TYPES, 'events': events}, open(sys.argv[1], 'w'), ensure_ascii=False, separators=(',', ':'))
 per = collections.Counter((e[1], e[0][:4]) for e in events)
 for typ in TYPES:
-    print(f'{typ:8}', ' '.join(f'{per[typ, str(y)]:3}' for y in range(2000, 2027)), '| mit Wert', sum(1 for e in events if e[1] == typ and e[2]))
+    print(f'{typ:8}', ' '.join(f'{per[typ, str(y)]:3}' for y in range(2000, dt.date.today().year + 1)), '| mit Wert', sum(1 for e in events if e[1] == typ and e[2]))
 print('überraschend:', [e[0] for e in events if e[3] & UNSCHEDULED], '| WASDE unvollständig:', missing, '| ausgelassen:', skipped)
 print('Lücken:', gaps, '| Fläche weicht ab:', differ)
 print('Stürme:', len({x[2] for x in storms}), storms[-14:])
