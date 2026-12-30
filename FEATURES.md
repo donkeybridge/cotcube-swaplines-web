@@ -23,7 +23,7 @@ Erreicht ein Markt eines Kontos das Ende der Daten (Spieldatum = echtes Datum, H
 Samstagen, Sonn- und Feiertagen keine neuen Kurse. Abfangen:
 - kein „Daten zu Ende“, sondern „wartet auf den nächsten Kurs“; die Kerze kommt nach, sobald der Abruf sie liefert
 - US-Feiertage (CME geschlossen) sind im deutschen Kalender Handelstage: keine Kerze erwarten, kein Fehler
-- der tägliche Abruf läuft erst morgens (06:15) mit abgeschlossenen Tagen: um 22:30 ist der Tageskurs noch nicht da,
+- der Tagesabschluss läuft um 0:05 (Agrarmärkte schon um 20:45): um 22:30 ist der Tageskurs noch nicht da,
   ein Live-Markt läuft sonst dauerhaft einen Tag hinterher (Zeitpunkt der Kerze oder des Abrufs anpassen)
 - Datum verbergen entfällt in diesem Fall
 

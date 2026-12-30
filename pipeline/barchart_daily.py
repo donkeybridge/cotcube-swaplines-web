@@ -1,11 +1,11 @@
 # Daily Barchart feed: headless Firefox (Selenium) opens barchart.com once, then fetches the last daily bars of the
 # next contracts per market with an in-page fetch (same endpoint as the browser-console backfill scripts; direct
-# HTTP is blocked). Only finished days are kept (date < today): the bar of the current day is still provisional and
-# import_barchart.rb keeps existing rows, so a provisional bar would never be corrected.
+# HTTP is blocked). Only finished days are kept (date < today, right after midnight that is the day just closed).
+# --heute keeps today's bar too: only for markets whose session is over (EOD early: grains, meats, softs).
 # Writes rows "CONTRACT,date,open,high,low,close,volume,oi" as gzip; import with import_barchart.rb --write.
-# Usage: python3.13 -I barchart_daily.py <out.csv.gz> [SYM ...]   (default: all markets with a roll rule)
+# Usage: python3.13 -I barchart_daily.py <out.csv.gz> [--heute] [SYM ...]   (default: all markets with a roll rule)
 import gzip, json, os, random, sys, time
-from datetime import date
+from datetime import date, timedelta
 from selenium import webdriver
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
@@ -29,9 +29,12 @@ def contracts(sym, cycle, today):
     return out
 
 def main():
-    out, want = sys.argv[1], set(sys.argv[2:])
+    out, want = sys.argv[1], set(sys.argv[2:]) - {'--heute'}
+    if '--heute' in sys.argv and not want:
+        raise SystemExit('--heute nur mit Märkten')
     spec = json.load(open(os.path.join(HERE, "contracts.json")))
     today = date.today()
+    until = today if '--heute' in sys.argv else today - timedelta(1)
     syms = [s for s, c in spec.items() if not s.startswith("_") and s not in SKIP and "roll" in c and (not want or s in want)]
     todo = [c for s in syms for c in contracts(s, spec[s]["roll"]["cycle"], today)]
 
@@ -53,7 +56,7 @@ def main():
                 if r[0] != 429:
                     break
                 time.sleep(wait); wait = min(wait * 2, 120)
-            got = [l for l in r[1].splitlines() if l.startswith(c + ",") and l.split(",")[1] < today.isoformat()]
+            got = [l for l in r[1].splitlines() if l.startswith(c + ",") and l.split(",")[1] <= until.isoformat()]
             rows += got
             if not got:
                 bad.append(f"{c}:{r[0]}")

@@ -21,7 +21,7 @@ Tickgrößen-Korrekturen gegenüber `symbols.csv`: SB 0,01, KC 0,05, CT 0,01, J6
 | fetch_termine.py | Fed-Sitzungen, Leitzins, EIA-Lager, Konjunkturreihen mit allen Datenständen nach ~/swapdata/events |
 | barchart_quarters.py | Viertelstundenkurse ab 2021 je Kontrakt nach ~/swapdata/quarters; fortsetzbar, `OUT=` für anderen Ordner |
 | barchart_stocks.py | Tageskurse von Aktien und ETFs ab 2000 nach ~/swapdata/stocks (Liste in list.csv), um Splits bereinigt |
-| daily.sh | **Tagesabschluss**, startet am Ende von barchart_daily.sh (cron Di–Sa 6:15): Termine, Linien, Seite, dann COT; Protokoll `~/barchart/daily.log` |
+| barchart_daily.sh | **Tagesabschluss** `early` (Mo–Fr 20:45: Getreide, Fleisch, Softs), `eod` (Di–Sa 0:05: alle Märkte, Termine, COT), `nachlauf` (Di–Sa 6:15: endgültiges Volumen und Open Interest, Korrekturen, Versäumtes); Zeiten in `pipeline/cron.swaplines`, Protokoll `~/barchart/daily.log`, Offenes in `~/swapdata/offen` |
 | events_update.sh | holt Fed, FRED/ALFRED und EIA neu und baut events.json (~3 min); USDA erst mit US-Nameserver, Hurrikane erst zur Saison |
 | cot_update.sh, cot_fetch.rb | fragt die CFTC nach einem neuen Bericht; nur dann laden (als pepe, dessen Ruby 3.2.2) und `cot_net.json` rechnen (~20 min) |
 | rebuild_daily.sh | alle Linien mit den neuesten Kursen neu nach ~/swapdata/build, schaltet erst um, wenn alles vollständig ist |
