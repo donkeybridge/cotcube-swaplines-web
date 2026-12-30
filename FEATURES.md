@@ -264,3 +264,8 @@ einmal gerollt bleibt gerollt, sonst passen Kurse und Linien eines laufenden Kon
 ### Neue COT-Märkte
 SOFR-3M (Nachfolger von GE), ZB 30Y, UB Ultra Bond, ZQ Fed Funds, MSCI EM und EAFE (ICE), Canola (ICE), Brent (NYMEX).
 Braucht eine Kursquelle.
+
+### Folgebewegungen zwischen Märkten (geprüft 2026-12-30, Ergebnis: nichts Handelbares)
+Großer Tag in Markt A (ab 2,5 normalen Tagen), Reaktion in Markt B ab der nächsten Eröffnung über 1 bis 10 Tage; alle Paare aus 43 Märkten
+und 8 Gruppen, 39.438 Kombinationen, gesucht bis 2018, nachgeprüft ab 2019, 1.000 Zufallsvergleiche (`pipeline/studien/folgen`).
+197 Auffälligkeiten (|t| >= 3), Zufall 181; danach bestätigt 9, Zufall 5 (bis 12 normal). Nicht geprüft: Bedingungen aus mehreren Märkten zugleich, Auslöser aus Nachrichten.
