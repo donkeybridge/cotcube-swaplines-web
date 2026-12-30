@@ -137,6 +137,21 @@ aktuelle Kette kommt je Kontrakt in einer Anfrage (GCG27: 1.262 Optionen). Alle 
 also auswählen: Strikes um den Kurs. Alt: 838 MB in `/var/cotcube` der alten Maschine, 2020 bis 2022.
 Fragen: Option statt Stop beim Bruch (Verlust begrenzt, kein Ausstoppen durch Dochte)? Volatilität als Filter? Große Strikes nahe der Linie?
 
+### Aktien: Ergebnis des ersten Tests (2026-12-30)
+776 Aktien und ETFs, nur long, Stop 2 ATR, Spread 0,1 / 0,2 %, gegen zufällige Käufe derselben Aktie im selben Jahr und in derselben Trendlage
+(`pipeline/studien/aktien`: ser.py, one.sh, run.mjs, ana.py; Fehler nach Monaten gebündelt, 95 %). Stop mit 3 ATR nachgezogen:
+- Bruch einer fallenden Linie über 3 Monate, USA: bis 2014 +0,11 R (±0,09, n 12.939), ab 2015 +0,11 (±0,09, n 14.096); über dem
+  200-Tage-Schnitt +0,19 (±0,07), darunter +0,03 (±0,08). ETFs +0,18 (±0,15, n 976). Deutschland ab 2021 +0,05 (±0,13), nicht belegt.
+- Kauf an der steigenden Linie: +0,05 / +0,03, nicht belegt. 20-Tage-Hoch: −0,03. 1-2-3 (waagerecht): bis 2014 −0,10. Flagge: −0,19 / −0,14.
+- Branchen: Industrie in beiden Zeiträumen +0,19 / +0,20; elf Branchen geprüft, also mit Vorsicht.
+Roh ab 2015 +0,12 R je Trade, ein beliebiger Kauf brachte im Schnitt 0,15: Der Vorteil liegt gegenüber gleicher Lage, nicht gegenüber „immer drin“.
+
+### Linien vor ihrer Entdeckung (Fehler, gefunden 2026-12-30)
+Jede Linie geht genau durch ihre letzte Berührung, ihre Steigung kennt man also erst ab diesem Tag. `snapshot` (chart/core.mjs) zeigt sie an
+einem Stichtag schon ab der dritten Berührung. Ausmaß bei 10 Märkten: 253 statt 250 Linien je Stichtag, bei 8 von 272 Signalen (3 %) eine
+andere oder keine Linie. Betrifft Stichtag, Zufallsdatum, Durchspielen, UAT und frühere Auswertungen; nicht das Frühstück.
+Behebung: Linie erst ab `l.e` zeigen. Offen: laufende UAT-Konten behalten ihre alte Regel?
+
 ### Aktien (Wunsch 2026-12-29)
 Prüfen, welche Erkenntnisse sich übertragen, bei welchen Aktien, Ländern, Segmenten.
 Übertragbar: Swaplines, Bruchregel, 1-2-3 und Figuren, Halten und Abstoßen, R/SQN. Nicht übertragbar: COT (gibt es nur für Futures), Rollen,
