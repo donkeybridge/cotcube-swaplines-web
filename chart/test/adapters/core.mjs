@@ -19,6 +19,11 @@ const core = existsSync(file) ? await import(file) : {};
 export const name = 'core';
 export const available = existsSync(file);
 export const {
-  decodeFile, decodeRows, encodeTolerances, decodeTolerance, snapshot, prepare, visible, linesInView,
-  signalDays, pickSignal, priceAt, createCache, loadSettings, saveSettings, factorAt, nominal, contractInfo, aggregateBars, detailLevel, effectiveLengths, groupMarkets, toggleFavorite, stepAsOf, changedLines,
+  decodeFile, encodeTolerances, decodeTolerance, snapshot, prepare, visible, linesInView,
+  pickSignal, priceAt, createCache, loadSettings, saveSettings, factorAt, nominal, contractInfo, aggregateBars, detailLevel, effectiveLengths, groupMarkets, toggleFavorite, stepAsOf, changedLines,
 } = core;
+
+// The legacy chart shows a line from its third touch; the comparison with it runs under that rule. The rule in use
+// (from the day a line was found) is tested in 18_known.test.mjs.
+const early = f => f && ((x, o) => f(x, { ...o, early: true }));
+export const decodeRows = early(core.decodeRows), signalDays = early(core.signalDays);

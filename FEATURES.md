@@ -146,11 +146,12 @@ Fragen: Option statt Stop beim Bruch (Verlust begrenzt, kein Ausstoppen durch Do
 - Branchen: Industrie in beiden Zeiträumen +0,19 / +0,20; elf Branchen geprüft, also mit Vorsicht.
 Roh ab 2015 +0,12 R je Trade, ein beliebiger Kauf brachte im Schnitt 0,15: Der Vorteil liegt gegenüber gleicher Lage, nicht gegenüber „immer drin“.
 
-### Linien vor ihrer Entdeckung (Fehler, gefunden 2026-12-30)
+### Linien vor ihrer Entdeckung (Fehler, gefunden und behoben 2026-12-30)
 Jede Linie geht genau durch ihre letzte Berührung, ihre Steigung kennt man also erst ab diesem Tag. `snapshot` (chart/core.mjs) zeigt sie an
 einem Stichtag schon ab der dritten Berührung. Ausmaß bei 10 Märkten: 253 statt 250 Linien je Stichtag, bei 8 von 272 Signalen (3 %) eine
 andere oder keine Linie. Betrifft Stichtag, Zufallsdatum, Durchspielen, UAT und frühere Auswertungen; nicht das Frühstück.
-Behebung: Linie erst ab `l.e` zeigen. Offen: laufende UAT-Konten behalten ihre alte Regel?
+Behoben: `known` je Linie (`decodeRows`), Linien erscheinen erst ab diesem Tag. Vorher eröffnete UAT-Konten behalten die alte Regel (`early`)
+und weisen es in ihren Regeln aus. Offen: frühere Futures-Auswertungen (Signale, Limit gegen Bruch, Figuren an Linien) neu rechnen.
 
 ### Aktien (Wunsch 2026-12-29)
 Prüfen, welche Erkenntnisse sich übertragen, bei welchen Aktien, Ländern, Segmenten.

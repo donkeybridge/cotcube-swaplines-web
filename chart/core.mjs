@@ -53,12 +53,18 @@ export function contractInfo(meta) {
 // lin: slope in ticks/day, anchor p = bar high (upper) / low (lower) at the last touch e.
 // log: slope in ln units × 1e6 per day, anchor p = ln of that high / low; the line's price is e^(p - m·(e - j)).
 const SLOPE_UNIT = { lin: tick => tick, log: () => 1e-6 };
-export function decodeRows(rows, { bars, tick, space = 'lin' }) {
+// known: the day from which the line could be drawn. The finder lays every line exactly through its last touch, so its slope
+// is known from that day on, not from the third touch; a perfectly flat line from the second touch at exactly its price.
+// early = true leaves `known` out: the rule before 2026-12-30 (from the third touch), for accounts opened under it.
+const knownDay = (t, m, touch) => { const e = t[t.length - 1]; if (m) return e; let n = 0; for (const j of t) if (touch(j) === touch(e) && ++n === 2) return j; return e; };
+export function decodeRows(rows, { bars, tick, space = 'lin', early = false }) {
   const log = space === 'log', unit = SLOPE_UNIT[log ? 'log' : 'lin'](tick);
   return rows.map(([sd, td, m, bd]) => {
     const t = []; td.forEach((d, k) => t.push(k ? t[k - 1] + d : d));
     const e = t[t.length - 1], px = sd[0] === 'l' ? bars[e].l : bars[e].h;
-    return { s: sd[0], d: sd[1], t, m: m * unit, e, b: bd == null ? null : e + bd, p: log ? Math.log(px) : px, log };
+    const l = { s: sd[0], d: sd[1], t, m: m * unit, e, b: bd == null ? null : e + bd, p: log ? Math.log(px) : px, log };
+    if (!early) l.known = knownDay(t, m, j => sd[0] === 'l' ? bars[j].l : bars[j].h);
+    return l;
   });
 }
 
@@ -73,9 +79,10 @@ function minRatio(t, upto = t.length) {
   return best / len;
 }
 
-// state of a line known at the close of day D: touches <= D, >= 3 separate points, >= 8 days between first and
+// state of a line known at the close of day D: found by then (known), touches <= D, >= 3 separate points, >= 8 days between first and
 // last known touch, not broken before D (a break on D itself is known at its close and stays)
 export function snapshot(l, D, minLength = 8) {
+  if (l.known > D) return null;
   let k = 0; while (k < l.t.length && l.t[k] <= D) k++;
   if (!k) return null;
   const t = k === l.t.length ? l.t : l.t.slice(0, k), e = t[k - 1];
@@ -93,7 +100,7 @@ function lineIndex(raw) {
   raw.forEach((l, i) => {
     start[i] = l.t[0]; last[i] = l.e; brk[i] = l.b == null ? -1 : l.b; from[i] = -1;
     let cnt = 0, prev = -9;
-    for (const j of l.t) { if (j - prev > 1) cnt++; prev = j; if (cnt >= 3 && j - l.t[0] >= 8) { from[i] = j; break; } }
+    for (const j of l.t) { if (j - prev > 1) cnt++; prev = j; if (cnt >= 3 && j - l.t[0] >= 8) { from[i] = Math.max(j, l.known ?? j); break; } }
   });
   ix = { start, from, brk, last };
   meta.set(raw, ix);
@@ -163,7 +170,7 @@ export function groupFans(lines) {
 // signal days: first day the price comes near a strong line (falling resistance / rising support, > 63 days,
 // >= 3 separate points, min_ratio), near = within `near` × average daily range of the last 20 bars, without
 // breaking it; days inside [from, to] (default 2010–2020). Map(day -> [{ key, up, kind, cls, ticks }])
-export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from = '2010-01-01', to = '2020-12-31', space = 'lin' }) {
+export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from = '2010-01-01', to = '2020-12-31', space = 'lin', early = false }) {
   const N = bars.length;
   let a = bars.findIndex(b => b.d >= from), z = bars.findLastIndex(b => b.d <= to);
   if (a < 0 || z < a) { a = 0; z = N - 1; }
@@ -177,11 +184,12 @@ export function signalDays(set, { bars, tick, ratio, near: nearShare = 0.5, from
     const log = space === 'log', e = tt[tt.length - 1], b = bd == null ? null : e + bd, m = mt * (log ? 1e-6 : tick), up = sd === 'uf';
     const px = up ? bars[e].h : bars[e].l, p = log ? Math.log(px) : px, line = j => log ? Math.exp(p - m * (e - j)) : p - m * (e - j);
     const key = `${sd[0]}${sd[1]}${tt[0]}${m}`;
+    const known = early ? 0 : knownDay(tt, mt, j => up ? bars[j].h : bars[j].l);
     let n = 0, last = -9, k = 0, isNearBefore = false, okK = -1, ok = false;
     for (let d = tt[0]; d <= Math.min(b ?? N - 1, z); d++) {
       while (k < tt.length && tt[k] <= d) { if (tt[k] - last > 1) n++; last = tt[k]; k++; }
       const lastT = tt[k - 1], len = lastT - tt[0];
-      if (n < 3 || len <= 63) continue;
+      if (d < known || n < 3 || len <= 63) continue;
       if (okK !== k) { ok = minRatio(tt, k) >= ratio - 1e-9; okK = k; } // min_ratio only changes with a new touch
       if (!ok) continue;
       if (d === b) break; // the signal is a strong line near the price, not its break
