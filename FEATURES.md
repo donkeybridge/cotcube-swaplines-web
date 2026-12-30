@@ -269,3 +269,9 @@ Braucht eine Kursquelle.
 Großer Tag in Markt A (ab 2,5 normalen Tagen), Reaktion in Markt B ab der nächsten Eröffnung über 1 bis 10 Tage; alle Paare aus 43 Märkten
 und 8 Gruppen, 39.438 Kombinationen, gesucht bis 2018, nachgeprüft ab 2019, 1.000 Zufallsvergleiche (`pipeline/studien/folgen`).
 197 Auffälligkeiten (|t| >= 3), Zufall 181; danach bestätigt 9, Zufall 5 (bis 12 normal). Nicht geprüft: Bedingungen aus mehreren Märkten zugleich, Auslöser aus Nachrichten.
+
+### Ausschläge erklären und Muster suchen (Plan 2026-12-30, Pause bis 2027-01-03, Start noch nicht bestätigt)
+1.528 Ausschläge ab 3,5 normalen Tagen an 816 Tagen seit 2000 (`pipeline/studien/folgen/ausschlag.mjs`, Einzelfall: `fall.mjs`). Je Ausschlag eine Karte:
+Ursache mit Quelle (Wikipedia Portal:Current events je Tag, Websuche), Art, damals bekannt oder erst später, Verlauf im Markt selbst, verzögerte
+Bewegungen woanders und deren eigene Ursache. Ursache ohne Blick auf den weiteren Kurs zuordnen, sonst „unbekannt“. Muster bis 2018 suchen, ab 2019
+prüfen. Zuerst die 181 Tage ab 5 normalen Tagen. Probe: BSE 2003, Flash Crash 2010, Franken 2015, Kupfer 2025.
