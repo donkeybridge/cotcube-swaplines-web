@@ -151,7 +151,8 @@ Jede Linie geht genau durch ihre letzte Berührung, ihre Steigung kennt man also
 einem Stichtag schon ab der dritten Berührung. Ausmaß bei 10 Märkten: 253 statt 250 Linien je Stichtag, bei 8 von 272 Signalen (3 %) eine
 andere oder keine Linie. Betrifft Stichtag, Zufallsdatum, Durchspielen, UAT und frühere Auswertungen; nicht das Frühstück.
 Behoben: `known` je Linie (`decodeRows`), Linien erscheinen erst ab diesem Tag. Vorher eröffnete UAT-Konten behalten die alte Regel (`early`)
-und weisen es in ihren Regeln aus. Offen: frühere Futures-Auswertungen (Signale, Limit gegen Bruch, Figuren an Linien) neu rechnen.
+und weisen es in ihren Regeln aus. Limit gegen Bruch neu gerechnet: Aussage unverändert
+(Stop 2 ATR, Ziel 2 R: Bruch +0,04, Limit 0,25 / 0,5 / 1 / 2 ATR davor +0,04 / +0,03 / 0,00 / −0,01 R). Offen: Figuren an Linien neu rechnen.
 
 ### Aktien (Wunsch 2026-12-29)
 Prüfen, welche Erkenntnisse sich übertragen, bei welchen Aktien, Ländern, Segmenten.
