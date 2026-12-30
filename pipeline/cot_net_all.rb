@@ -2,8 +2,11 @@
 # Same format as cot_net.json: { sym => { lb => [[report_date (Tuesday), net], ...] } }, only |net| >= 10.
 require_relative "/home/pepe/GEMS/cotcube-cftcsource/lib/cotcube-cftcsource"
 require "json"
+require "fileutils"
 CS = Cotcube::CftcSource
 dest = ARGV[0] || "/tmp/cot_net_new.json"
+# cftcsource takes its saved series for 5 days, also after a new report: make them look old, then it computes them anew
+FileUtils.touch(Dir['/var/cotcube/cftc/series/*/legacy_com_cftcsource_{26,55,156}.csv'], mtime: Time.at(0))
 out = {}
 syms = YAML.safe_load(File.read("/usr/local/etc/cotcube/cftc_exports.yml")).values.flat_map(&:keys).uniq
 syms.each do |sym|
