@@ -33,7 +33,7 @@ describe('Logarithmische Linien', () => {
   });
   it('Stichtag: Anker wandert auf den letzten bekannten Punkt, Kurs bleibt auf der Kurve', () => {
     // touches 20, 60, 90, 170: at day 120 three are known, the anchor moves back to day 90
-    const [l] = decodeRows([['lr', [20, 40, 30, 80], RATE * 1e6, null]], { bars, tick: 0.1, space: 'log' });
+    const [l] = decodeRows([['lr', [20, 40, 30, 80], RATE * 1e6, null]], { bars, tick: 0.1, space: 'log', early: true });
     const s = snapshot(l, 120);
     assert.equal(s.e, 90);
     assert.ok(near(priceAt(s, 120), 100 * Math.exp(RATE * 120), 1e-9));

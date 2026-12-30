@@ -99,7 +99,7 @@ Long oder short wird erst im Fenster umgeschaltet; beide Seiten laufen immer mit
 Umgesetzt (`chart/play.mjs`, `uat/core/play.mjs`): sechs Einstiege, sechs Stops (auch hinter Punkt 3 eines 1-2-3), Ziel in R; Eingriff von Hand (Stop setzen,
 schließen). Offen: freie Ordereingabe im Fenster, Teilverkäufe.
 
-### Margin-UAT: Konto statt Einzelmarkt (2026-12-27)
+### Margin-UAT: Konto statt Einzelmarkt (2026-12-27, umgesetzt)
 Eine Sitzung mit nur einem Markt ist praktisch ein Einzeltrade, ein Gefühl für Margin entsteht so nicht.
 Vorschlag:
 - Sitzung = Konto mit **einem** verdeckten Stichtag für alle Märkte (Gleichlauf und Krisen zwischen Märkten bleiben echt)
@@ -117,6 +117,53 @@ Offen: Gaps, Limit-Tage, schnelle Märkte, Teilausführungen.
 
 ### VI im UAT?
 Der rückwärts bereinigte VIX hat Faktoren bis 3.920 und ist als Kurs kaum brauchbar. Offen, ob VI im UAT angeboten wird.
+
+## Märkte und Übersichten
+
+### Frühstück (2026-12-29, umgesetzt)
+Morgenübersicht aller Märkte, `#fruehstueck` im Chart (`chart/breakfast.mjs`, `chart/fruehstueck.mjs`, gebaut von `pipeline/breakfast.mjs`):
+gerade gebrochen / an der Linie (≤ 1 Tagesspanne) / in Reichweite (≤ 2) / Rest. Je Markt Bild, Linienpreis für morgen, Trend, COT, Hurrikan,
+Figur an der Linie, Risiko in $ bei Stop 2 ATR. Offen: kommende Termine, Erwähnung offener UAT-Positionen, Mail am Morgen.
+
+### Viertelstundenkurse (2026-12-29)
+Alt: `/var/cotcube/bardata/quarters`, bis Frühjahr 2021. Ab Kontrakten F21 lädt `pipeline/barchart_quarters.py` nach `~/swapdata/quarters`
+(je Kontrakt die letzten 270 Tage; 1.482 Kontrakte, 8,7 Mio. Kerzen, geladen 2026-12-30; Hoch und Tief stimmen an 99 % der Tage mit den
+Tageskursen überein, 10 von 64.798 Tagen fehlen; Yen mal 100). Zweck: Bruch gegen Limit mit engem Stop nachrechnen, Reihenfolge innerhalb der Tageskerze.
+
+### Optionen auf die Futures (Wunsch 2026-12-29)
+Geprüft: Barchart liefert Tageskurse je Option, auch abgelaufene, ab dem ersten Handelstag (z. B. `GCZ25|3500C` 2023-07-10 bis 2025-11-24,
+`ZCZ22|700C`), Kurse und Umsatz, aber kein Open Interest und keine Volatilität in der Historie (Volatilität lässt sich ausrechnen). Die
+aktuelle Kette kommt je Kontrakt in einer Anfrage (GCG27: 1.262 Optionen). Alle Optionen aller Kontrakte wären Hunderttausende Anfragen,
+also auswählen: Strikes um den Kurs. Alt: 838 MB in `/var/cotcube` der alten Maschine, 2020 bis 2022.
+Fragen: Option statt Stop beim Bruch (Verlust begrenzt, kein Ausstoppen durch Dochte)? Volatilität als Filter? Große Strikes nahe der Linie?
+
+### Aktien: Ergebnis des ersten Tests (2026-12-30)
+776 Aktien und ETFs, nur long, Stop 2 ATR, Spread 0,1 / 0,2 %, gegen zufällige Käufe derselben Aktie im selben Jahr und in derselben Trendlage
+(`pipeline/studien/aktien`: ser.py, one.sh, run.mjs, ana.py; Fehler nach Monaten gebündelt, 95 %). Stop mit 3 ATR nachgezogen:
+- Bruch einer fallenden Linie über 3 Monate, USA: bis 2014 +0,11 R (±0,09, n 12.939), ab 2015 +0,11 (±0,09, n 14.096); über dem
+  200-Tage-Schnitt +0,19 (±0,07), darunter +0,03 (±0,08). ETFs +0,18 (±0,15, n 976). Deutschland ab 2021 +0,05 (±0,13), nicht belegt.
+- Kauf an der steigenden Linie: +0,05 / +0,03, nicht belegt. 20-Tage-Hoch: −0,03. 1-2-3 (waagerecht): bis 2014 −0,10. Flagge: −0,19 / −0,14.
+- Branchen: Industrie in beiden Zeiträumen +0,19 / +0,20; elf Branchen geprüft, also mit Vorsicht.
+Roh ab 2015 +0,12 R je Trade, ein beliebiger Kauf brachte im Schnitt 0,15: Der Vorteil liegt gegenüber gleicher Lage, nicht gegenüber „immer drin“.
+
+### Linien vor ihrer Entdeckung (Fehler, gefunden und behoben 2026-12-30)
+Jede Linie geht genau durch ihre letzte Berührung, ihre Steigung kennt man also erst ab diesem Tag. `snapshot` (chart/core.mjs) zeigt sie an
+einem Stichtag schon ab der dritten Berührung. Ausmaß bei 10 Märkten: 253 statt 250 Linien je Stichtag, bei 8 von 272 Signalen (3 %) eine
+andere oder keine Linie. Betrifft Stichtag, Zufallsdatum, Durchspielen, UAT und frühere Auswertungen; nicht das Frühstück.
+Behoben: `known` je Linie (`decodeRows`), Linien erscheinen erst ab diesem Tag. Vorher eröffnete UAT-Konten behalten die alte Regel (`early`)
+und weisen es in ihren Regeln aus. Limit gegen Bruch neu gerechnet: Aussage unverändert
+(Stop 2 ATR, Ziel 2 R: Bruch +0,04, Limit 0,25 / 0,5 / 1 / 2 ATR davor +0,04 / +0,03 / 0,00 / −0,01 R). Offen: Figuren an Linien neu rechnen.
+
+### Aktien (Wunsch 2026-12-29)
+Prüfen, welche Erkenntnisse sich übertragen, bei welchen Aktien, Ländern, Segmenten.
+Übertragbar: Swaplines, Bruchregel, 1-2-3 und Figuren, Halten und Abstoßen, R/SQN. Nicht übertragbar: COT (gibt es nur für Futures), Rollen,
+Margin. Neu: Kurslücken bei Quartalszahlen, Dividenden, Splits, Short nur eingeschränkt.
+Geprüft bei Barchart (5.000 Kerzen je Anfrage, US-Aktien mindestens ab 2007): übernommene Firmen sind da (ATVI), Lehman und Enron
+nicht. Ein Test nur mit heute noch gelisteten Firmen wäre geschönt (Überlebende). London (`.LN`), Paris (`.FP`) und Xetra (`.D.DX`)
+gehen, aber kürzer (SAP Xetra ab 2020, LVMH ab 2016); Zürich und Tokio unter den probierten Kürzeln nicht.
+Entschieden (2026-12-30): nur Aktien, die der User bei tradegate.direct handeln kann. Laut Anbieterseite: über 7.000 Aktien, 7:30–22 Uhr,
+keine Ordergebühr, nur Spread, Kauf ab 500 €; Limit, Stop, Trailing Stop, OCO. Kein Leerverkauf gefunden; short nur über Mini Futures auf die
+300 liquidesten Aktien. Optionen und Futures dort nicht. Erster Test daher long. Liste und Kurse: `pipeline/barchart_stocks.py`, `~/swapdata/stocks`.
 
 ## Signale
 
@@ -208,6 +255,11 @@ Deckel in Preis-Ticks oder abhängig von der Steigung.
 Vorläufig: halbe durchschnittliche Tagesspanne der letzten 20 Tage (im Chart einstellbar). Endgültige Definition offen.
 
 ## Daten
+
+### Rolltag des laufenden Monats ist vorläufig (2026-12-29)
+Die Rollregel zählt vom letzten Handelstag des Monats zurück. Vor Monatsende verschob sich der Rolltag beim Neubau um einen Tag (NG, ZM, OJ
+im Dezember 2026), dadurch ändern sich alle früheren bereinigten Kurse um denselben Faktor (0,3 bis 2 %). Vor dem Live-Betrieb festhalten:
+einmal gerollt bleibt gerollt, sonst passen Kurse und Linien eines laufenden Kontos nicht mehr zusammen.
 
 ### Neue COT-Märkte
 SOFR-3M (Nachfolger von GE), ZB 30Y, UB Ultra Bond, ZQ Fed Funds, MSCI EM und EAFE (ICE), Canola (ICE), Brent (NYMEX).

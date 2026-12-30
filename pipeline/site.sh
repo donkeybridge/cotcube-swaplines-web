@@ -4,7 +4,7 @@
 # Builds ZIEL/v-<time>, checks it, then turns the link ZIEL/current; the version before stays for going back.
 set -eu
 Z=${1:-/usr/local/www/swaplines}; R=$(cd "$(dirname "$0")/.." && pwd)
-PUB=${PUB:-$HOME/sw3/all_v4/pub}; EV=${EV:-$HOME/swapdata/events/pub/events.json}; COT=${COT:-$HOME/swapdata/cot/pub/cot_net.json}
+PUB=${PUB:-$HOME/swapdata/build/cur/all/pub}; EV=${EV:-$HOME/swapdata/events/pub/events.json}; COT=${COT:-$HOME/swapdata/cot/pub/cot_net.json}
 V=v-$(date +%Y%m%d-%H%M%S); N=$Z/$V
 trap 'rm -rf "$N"' EXIT
 mkdir -p "$N/v3" "$N/uat/core"
@@ -16,6 +16,7 @@ cp "$PUB"/markets.json "$PUB"/market_*.json "$N/"; cp "$PUB"/v3/lines_*.txt "$N/
 M=$(ls "$N"/market_*.json | wc -l | tr -d ' '); L=$(ls "$N"/v3/lines_*.txt | wc -l | tr -d ' ')
 [ "$M" -ge 40 ] && [ "$L" -eq $((M * 2)) ] || { echo "FEHLER: $M Märkte, $L Liniendateien" >&2; exit 1; }
 find "$N" -type f -size 0 | grep . && { echo "FEHLER: leere Dateien" >&2; exit 1; }
+node "$R/pipeline/breakfast.mjs" "$N"
 chmod -R a+rX "$N"
 trap - EXIT
 ln -sfn "$V" "$Z/current"

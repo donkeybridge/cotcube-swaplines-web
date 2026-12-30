@@ -24,6 +24,7 @@ const RULESET = 2, DATA = 'v3-2026-12-24';
 const root = document.getElementById('uat-root');
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const chartSettings = loadSettings(storage, { space: 'log', level: 1, dev: '0.5-2', lengths: ['q'], sides: ['u', 'l'], ratio: 0.15, near: 0.5, counterGrey: true, brk: BREAK_DEFAULT, figs: FIG_DEFAULT, events: 3 });
+chartSettings.early = false; // new accounts see a line from the day it was found; older ones keep the rule they were opened with
 const LEN_TXT = { 5: '> 5 J', 1: '1–5 J', q: '3 M–1 J', s: '1–3 M' };
 const DEVS = [['0', 'aus'], ['0.5-2', '−0,5 / +2'], ['1-4', '−1 / +4']], DEV = '0.5-2';
 const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['lin', 'linear']];
@@ -31,11 +32,11 @@ const LEVELS = ['eng', 'mittel', 'weit'], SPACES = [['log', 'logarithmisch'], ['
 // the typical daily range), the value per market comes from its market file; lines exist for deviation −0.5/+2 only.
 // A new account takes the rules from the chart settings and pins them.
 const rulesOf = c => ({ space: c.space === 'lin' ? 'lin' : 'log', level: Math.max(0, Math.min(2, c.level ?? 1)), ratio: c.ratio ?? 0.15,
-  lengths: [...(c.lengths ?? ['q'])], sides: [...(c.sides ?? ['u', 'l'])], near: c.near ?? 0.5, brk: ruleSpec('break', c.brk ?? BREAK_OLD) });
+  lengths: [...(c.lengths ?? ['q'])], sides: [...(c.sides ?? ['u', 'l'])], near: c.near ?? 0.5, brk: ruleSpec('break', c.brk ?? BREAK_OLD), early: c.early ?? true });
 const rulesText = r => `Linien ${SPACES.find(x => x[0] === r.space)[1]}, Toleranz ${LEVELS[r.level]} (je Markt ${['2,5', '5', '10'][r.level]} % der typischen Tagesspanne), ` +
   `Deviation −0,5 / +2, min_ratio ${num(r.ratio)}, ` +
   `Längen ${['5', '1', 'q', 's'].filter(l => r.lengths.includes(l)).map(l => LEN_TXT[l]).join(', ') || 'keine'}, ` +
-  `Seiten ${r.sides.length === 2 ? 'beide' : r.sides[0] === 'u' ? 'Angebot' : 'Nachfrage'}, Nähe ${num(r.near)} Tagesspannen, Bruch: ${ruleText('break', r.brk)}`;
+  `Seiten ${r.sides.length === 2 ? 'beide' : r.sides[0] === 'u' ? 'Angebot' : 'Nachfrage'}, Nähe ${num(r.near)} Tagesspannen, Bruch: ${ruleText('break', r.brk)}${r.early ? ', Linien ab der dritten Berührung (alte Regel)' : ''}`;
 // tolerance of a market under the rules, as text
 const tolText = (mk, r) => { const t = mk?.tol?.[r.space]?.[r.level]; return t == null ? '–' : r.space === 'log' ? `${num(t, 3)} %` : `${t} Ticks`; };
 const sameRules = (a, b) => JSON.stringify(rulesOf(a)) === JSON.stringify(rulesOf(b));
@@ -73,15 +74,15 @@ async function loadMarket(sym) {
   return marketCache.get(sym);
 }
 // { set, raw }: the tolerance set of a market for a price space and step, and its decoded lines (null without file)
-async function loadLines(sym, { space, level, brk }) {
-  const key = `${sym}|${space}|${level}|${JSON.stringify(brk)}`;
+async function loadLines(sym, { space, level, brk, early }) {
+  const key = `${sym}|${space}|${level}|${JSON.stringify(brk)}|${early}`;
   if (!lineCache.has(key)) lineCache.set(key, (async () => {
     const mk = await loadMarket(sym), tol = mk.tol?.[space]?.[level];
     if (tol == null) return null;
     const r = await fetch(`v3/lines_${sym}_${space}.txt`);
     if (!r.ok) return null;
     const file = await decodeTolerance(await r.text(), tol), set = file && applyBreaks(file, brk, { bars: mk.bars, tick: mk.tick, space, tol });
-    return set ? { set, raw: decodeRows(set.l, { bars: mk.bars, tick: mk.tick, space }) } : null;
+    return set ? { set, raw: decodeRows(set.l, { bars: mk.bars, tick: mk.tick, space, early }) } : null;
   })().catch(() => null));
   return lineCache.get(key);
 }
@@ -89,7 +90,7 @@ async function loadLines(sym, { space, level, brk }) {
 async function signalsOf(sym, rules) {
   const mk = await loadMarket(sym), ls = await loadLines(sym, rules);
   if (!ls) return new Set();
-  const days = signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, space: rules.space, from: '1900-01-01', to: '2100-12-31' }).keys();
+  const days = signalDays(ls.set, { bars: mk.bars, tick: mk.tick, ratio: rules.ratio, near: rules.near, space: rules.space, early: rules.early, from: '1900-01-01', to: '2100-12-31' }).keys();
   return new Set([...days].filter(d => !lastCandles(mk.bars, mk.rolls, d))); // no signal when no entry is allowed
 }
 
@@ -199,7 +200,7 @@ async function showSession(id) {
   let look = 0, stepping = false; // candles looked back from today (0 = today; trading only there)
   const mode = start.params?.marginCall?.mode ?? 'deadline';
   // the account's pinned rules (older accounts: the chart settings); the view starts with them and may deviate
-  const acct = rulesOf(start.params?.lines ?? chartSettings), vr = rulesOf(acct);
+  const acct = rulesOf(start.params?.lines ?? { ...chartSettings, early: true }), vr = rulesOf(acct);
   let cur = syms[0], lines = null, marking = false;
   const pins = new Set();
   let counterGrey = chartSettings.counterGrey !== false;

@@ -57,7 +57,7 @@ export function beforeBreaks(raw, at, from, to, { bars, range, ratio }) {
   for (const l of raw) {
     const g = l.s + l.d === 'uf' ? 1 : l.s + l.d === 'lr' ? -1 : 0;
     if (!g || l.t.length < 3) continue;
-    let d = Math.max(from + 1, l.t[2] + 1);
+    let d = Math.max(from + 1, l.t[2] + 1, (l.known ?? 0) + 1);
     for (const z = Math.min(l.b ?? to, to); d <= z; d++) if (g * (bars[d].c - priceAt(l, d)) > 0) break;
     if (d > Math.min(l.b ?? to, to) || out.has(d - 1)) continue;
     const [hit] = upgradedLines([l], d - 1, recentFigures(at, d - 1), { bars, range: range(d - 1), ratio });
